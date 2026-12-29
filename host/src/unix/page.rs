@@ -238,6 +238,16 @@ unsafe fn each(v: *const iovec, n: c_int) { touch(v as usize, n.max(0) as usize 
 #[no_mangle] unsafe extern "C" fn recv(f: c_int, b: *mut c_void, n: size_t, g: c_int) -> ssize_t { recvfrom(f, b, n, g, std::ptr::null_mut(), std::ptr::null_mut()) }
 #[no_mangle] unsafe extern "C" fn sendto(f: c_int, b: *const c_void, n: size_t, g: c_int, a: *const sockaddr, l: socklen_t) -> ssize_t { touch(b as usize, n); raw6(libc::SYS_sendto, f as usize, b as usize, n, g as usize, a as usize, l as usize) }
 #[no_mangle] unsafe extern "C" fn send(f: c_int, b: *const c_void, n: size_t, g: c_int) -> ssize_t { sendto(f, b, n, g, std::ptr::null(), 0) }
+unsafe fn msg_touch(m: *const libc::msghdr) {
+    if m.is_null() { return; }
+    touch(m as usize, std::mem::size_of::<libc::msghdr>());
+    let x = &*m;
+    if !x.msg_name.is_null() { touch(x.msg_name as usize, x.msg_namelen as usize); }
+    if !x.msg_iov.is_null() && x.msg_iovlen > 0 { each(x.msg_iov, x.msg_iovlen as c_int); }
+    if !x.msg_control.is_null() { touch(x.msg_control as usize, x.msg_controllen as usize); }
+}
+#[no_mangle] unsafe extern "C" fn sendmsg(f: c_int, m: *const libc::msghdr, g: c_int) -> ssize_t { msg_touch(m); ret(raw(libc::SYS_sendmsg, f as usize, m as usize, g as usize, 0)) }
+#[no_mangle] unsafe extern "C" fn recvmsg(f: c_int, m: *mut libc::msghdr, g: c_int) -> ssize_t { msg_touch(m); ret(raw(libc::SYS_recvmsg, f as usize, m as usize, g as usize, 0)) }
 #[no_mangle] unsafe extern "C" fn readlink(p: *const libc::c_char, b: *mut libc::c_char, n: size_t) -> ssize_t { touch(b as usize, n); ret(raw(libc::SYS_readlinkat, libc::AT_FDCWD as usize, p as usize, b as usize, n)) }
 #[no_mangle] unsafe extern "C" fn mincore(a: *mut c_void, n: size_t, v: *mut u8) -> c_int { touch(v as usize, n / PAGE + 1); ret(raw(libc::SYS_mincore, a as usize, n, v as usize, 0)) as c_int }
 #[no_mangle] unsafe extern "C" fn madvise(a: *mut c_void, n: size_t, k: c_int) -> c_int {

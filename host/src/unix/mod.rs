@@ -8,6 +8,15 @@ pub mod link;
 pub mod one;
 pub mod page;
 pub mod sock;
+mod wl_audio;
+mod wl_dnd;
+mod wl_draw;
+mod wl_ffi;
+mod wl_input;
+mod wl_ipc;
+mod wl_keys;
+mod wl_ui;
+pub mod window;
 use std::os::fd::AsRawFd;
 
 /// The program's own code and that of the C library: what starting up has mapped goes, what is used comes back.

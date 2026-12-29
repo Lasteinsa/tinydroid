@@ -47,7 +47,7 @@ use tinydroid_core::tr;
 
 /// Where the picture goes
 #[derive(Clone)]
-enum View { Nowhere, Page(std::rc::Rc<std::cell::RefCell<serve::Serve>>, (i32, i32)), #[cfg(windows)] Window }
+enum View { Nowhere, Page(std::rc::Rc<std::cell::RefCell<serve::Serve>>, (i32, i32)), #[cfg(windows)] Window, #[cfg(unix)] WlWindow(std::rc::Rc<std::cell::RefCell<os::window::Window>>) }
 struct H { data: String, /* a file with code that is being written (vault.rs) */ shelf: Option<std::fs::File>, t0: std::time::Instant, seen: std::cell::Cell<(u64, u64)>, quiet: i32, net: net::Net, sound: std::rc::Rc<std::cell::RefCell<Sound>>, view: View, fonts: fonts::Fonts }
 /// The test app has said that it is done.
 static SUITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -59,15 +59,19 @@ struct Sound { on: bool, pcm: Vec<i16>, file: String }
 static SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn skipped() -> u64 { SKIPPED.load(std::sync::atomic::Ordering::Relaxed) }
 impl Host for H {
-    fn turned(&mut self, w: i32, h: i32) { match &mut self.view { View::Nowhere => {} View::Page(_, s) => *s = (w, h), #[cfg(windows)] View::Window => os::window::turned(w, h) } }
+    fn turned(&mut self, w: i32, h: i32) { match &mut self.view { View::Nowhere => {} View::Page(_, s) => *s = (w, h), #[cfg(windows)] View::Window => os::window::turned(w, h), #[cfg(unix)] View::WlWindow(win) => win.borrow_mut().turned(w, h) } }
     fn game(&mut self, on: bool) { os::game(on) }
     fn crowd(&mut self, on: bool) { if on { os::crowd() } }
-    fn ready(&mut self) -> bool { match &self.view { View::Nowhere => true, View::Page(w, _) => w.borrow().ready(), #[cfg(windows)] View::Window => os::window::ready() } }
-    fn show(&mut self, all: &IRect, part: &IRect, px: &[u8], stride: usize, _more: bool) { match &self.view { View::Nowhere => {} View::Page(w, s) => w.borrow_mut().show(*s, all, part, px, stride), #[cfg(windows)] View::Window => os::window::show(all, part, px, stride, _more) } }
+    fn ready(&mut self) -> bool { match &self.view { View::Nowhere => true, View::Page(w, _) => w.borrow().ready(), #[cfg(windows)] View::Window => os::window::ready(), #[cfg(unix)] View::WlWindow(win) => win.borrow().ready() } }
+    fn show(&mut self, all: &IRect, part: &IRect, px: &[u8], stride: usize, _more: bool) { match &self.view { View::Nowhere => {} View::Page(w, s) => w.borrow_mut().show(*s, all, part, px, stride), #[cfg(windows)] View::Window => os::window::show(all, part, px, stride, _more), #[cfg(unix)] View::WlWindow(win) => win.borrow_mut().show(all, part, px, stride, _more) } }
     #[cfg(windows)]
     fn kept(&mut self, w: i32, h: i32, moving: bool) -> Option<Sheets> { if let View::Window = self.view { os::window::kept(w, h, moving) } else { None } }
     #[cfg(windows)]
     fn there(&mut self, changed: &[IRect]) { if let View::Window = self.view { os::window::there(changed) } }
+    #[cfg(unix)]
+    fn kept(&mut self, w: i32, h: i32, moving: bool) -> Option<Sheets> { if let View::WlWindow(win) = &self.view { win.borrow_mut().kept(w, h, moving) } else { None } }
+    #[cfg(unix)]
+    fn there(&mut self, changed: &[IRect]) { if let View::WlWindow(win) = &self.view { win.borrow_mut().there(changed); } }
     #[cfg(windows)]
     fn way(&mut self, n: u32) -> String { if let View::Window = self.view { os::window::way(n) } else { String::new() } }
     #[cfg(windows)]
@@ -163,14 +167,14 @@ fn linked(o: &mut Opt) -> bool {
     match link::hand(&o.data, u) { Ok(None) => false, Ok(a) => { o.open = a; true } Err(()) => { eprintln!("nobody waits for this address"); false } }
 }
 /// Start over in the same process with another app. Nothing of the old one stays in memory.
-fn become_(open: &str, script: &str, age: f64, keep: Option<String>, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>) -> ! {
+fn become_(open: &str, script: &str, age: f64, keep: Option<(&'static str, String)>, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>) -> ! {
     tinydroid_core::hands::halt();
     if let Some(t) = talk { t.leave(); }
     let mut v: Vec<String> = ["--open", open, "--script", script, "--age"].iter().map(|x| x.to_string()).collect();
     v.push(age.to_string());
     let mut a = std::env::args().skip(1);
-    while let Some(x) = a.next() { if ["--open", "--script", "--age", "--fds", "--adb-fds"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } }
-    if let Some(k) = keep { v.push("--fds".into()); v.push(k); }
+    while let Some(x) = a.next() { if ["--open", "--script", "--age", "--fds", "--wl-fd", "--adb-fds"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } }
+    if let Some((flag, k)) = keep { v.push(flag.into()); v.push(k); }
     if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep()); }
     leave(m);
     os::again(&v)
@@ -182,7 +186,7 @@ fn wrote() -> String { format!("written to the disk: {:.1} MB; only in RAM: {:.1
 #[cfg(windows)]
 const FIRST: &str = "  (nothing)        a window with the home screen; --offline: without network\n  --check [FILE]   try out whether everything works on this computer; what comes out is a text\n";
 #[cfg(not(windows))]
-const FIRST: &str = "";
+const FIRST: &str = "  --window         a native Wayland window (default on Wayland when no --serve/--script/--console)\n  --offline        start the window without network access\n";
 const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --app FILE       install an APK for this run (repeatable); APKs in storage/data/app stay.
                    An archive (.xapk .apks .apkm .zip) is installed for good, a folder with base.apk and its parts is used where it is
@@ -207,7 +211,7 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --script \"...\"  headless: wait ms; tap x y; swipe x y x y ms; key n; text s; rotate 0|1; shot f.png; mem.
                    What touches or reads an app (tap, swipe, key, text ...) works for apps under development (android:debuggable)
   --log 2..7       least important message to print";
-struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<u32>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
+struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<u32>, #[cfg(unix)] window: bool, #[cfg(unix)] wl_fd: Option<i32>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
 /// The kinds of --trace, by name
 fn traces(v: &str) -> u32 { v.split(',').map(|t| match t { "class" => T_CLASS, "call" => T_CALL, "exc" => T_EXC, "native" => T_NATIVE, "gc" => T_GC, "thread" => T_THREAD, "jni" => T_JNI, "svc" => T_SVC, "step" => T_STEP, "slow" => T_SLOW, _ => 0 }).fold(0, |x, y| x | y) }
 fn main() {
@@ -219,14 +223,15 @@ fn main() {
     if std::env::var("TINYDROID_HEAP").is_ok() { prof::begin(); }
     #[cfg(feature = "trace")]
     if std::env::var_os("TINYDROID_USED").is_some() { tinydroid_core::dex::used::ON.store(true, std::sync::atomic::Ordering::Relaxed); }
-    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false };
+    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, #[cfg(unix)] window: false, #[cfg(unix)] wl_fd: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false };
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     let mut raw: Vec<String> = vec![];
     let mut noadb = false;
     let mut jit = std::env::var("TINYDROID_JIT").map_or(true, |v| v != "0");
+    let mut off = false;
     #[cfg(windows)]
-    let (mut pick, mut off, mut check, mut probe) = (None, false, None, None);
+    let (mut pick, mut check, mut probe) = (None, None, None);
     while i < a.len() {
         let v = a.get(i + 1).cloned().unwrap_or_default();
         i += 2;
@@ -251,7 +256,10 @@ fn main() {
             "--check" => check = Some(if v.is_empty() || v.starts_with("--") { i -= 1; String::new() } else { v }),
             #[cfg(windows)]
             "--probe" => probe = Some(v),
-            #[cfg(windows)]
+            #[cfg(unix)]
+            "--window" => { o.window = true; i -= 1; }
+            #[cfg(unix)]
+            "--wl-fd" => o.wl_fd = Some(v.parse().unwrap()),
             "--offline" => { off = true; i -= 1; }
             "--no-stats" => { tally::off(); i -= 1; }
             "--dpi" => o.cfg.dpi = v.parse().unwrap(),
@@ -303,7 +311,23 @@ fn main() {
         o.window = o.serve.is_none() && raw.is_empty() && !o.program && !a.iter().any(|x| x == "--script");
         if !o.window { os::console(); } else { o.cfg.net = !off; if o.adb.is_none() { o.adb = Some(5555); } }
     }
+    #[cfg(unix)]
+    {
+        if o.wl_fd.is_some() { o.window = true; }
+        else if o.serve.is_none() && raw.is_empty() && !o.program && !o.console && !a.iter().any(|x| x == "--script") && (o.window || os::window::available()) { o.window = true; }
+        if o.window {
+            if !(off && o.age == 0.) && !o.cfg.net { o.cfg.net = disk::text(format!("{}/network", o.data)).map_or(true, |s| s.trim() != "0"); }
+            else if o.cfg.net { o.cfg.net = disk::text(format!("{}/network", o.data)).map_or(true, |s| s.trim() != "0"); }
+            if !a.iter().any(|x| x == "--size") { let (x, y, z) = os::window::fit(); o.cfg.w = x; o.cfg.h = y; if !a.iter().any(|x| x == "--dpi") { o.cfg.dpi = z; } }
+            if o.adb.is_none() { o.adb = Some(5555); }
+        }
+    }
     if noadb { o.adb = None; }
+    #[cfg(unix)]
+    if o.window && o.wl_fd.is_none() {
+        if o.sys.is_empty() && !home.join("image/system").exists() { eprintln!("error: system image not found; pass --sys DIR or build image/"); std::process::exit(1); }
+        if o.link.is_none() && os::one::whose().is_none() { os::window::launch_ui_and_supervise(o.cfg.w, o.cfg.h, o.cfg.net); }
+    }
     #[cfg(target_arch = "x86_64")]
     if jit { tinydroid_core::a64::jit::offer(os::translate); tinydroid_core::dj::offer(os::java_code); }
     let _ = jit;
@@ -410,7 +434,12 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     let sound = std::rc::Rc::new(std::cell::RefCell::new(Sound::default()));
     let page = match o.serve { Some(p) => Some(match o.fds.as_deref().and_then(serve::Serve::resume) { Some(w) => w, None => { println!("http://localhost:{p}/"); serve::Serve::new(p)? } }), None => None };
     let page = page.map(|mut w| { w.data = o.data.clone(); std::rc::Rc::new(std::cell::RefCell::new(w)) });
-    let view = match &page { Some(w) => View::Page(w.clone(), (o.cfg.w, o.cfg.h)), #[cfg(windows)] None if o.window => View::Window, None => View::Nowhere };
+    #[cfg(unix)]
+    let wl_win = o.wl_fd.map(|fd| os::window::Window::resume(fd, o.cfg.w, o.cfg.h, o.data.clone(), o.cfg.net)).transpose()?.map(|w| std::rc::Rc::new(std::cell::RefCell::new(w)));
+    #[cfg(unix)]
+    let view = match (&page, &wl_win) { (Some(w), _) => View::Page(w.clone(), (o.cfg.w, o.cfg.h)), (_, Some(w)) => View::WlWindow(w.clone()), _ => View::Nowhere };
+    #[cfg(windows)]
+    let view = match &page { Some(w) => View::Page(w.clone(), (o.cfg.w, o.cfg.h)), None if o.window => View::Window, None => View::Nowhere };
     let host = Box::new(H { data: o.data.clone(), shelf: None, t0, seen: Default::default(), quiet: o.quiet, net: net::Net::new(o.cfg.net, o.proxy.clone()), sound: sound.clone(), view, fonts: Default::default() });
     let mut fs = os::fs::HostFs::new(&o.sys, &o.data);
     if !o.share.is_empty() { if let Err(e) = fs.share(&o.share) { eprintln!("--share: {e}"); } }
@@ -471,6 +500,8 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     let at = std::cell::Cell::new(0usize);
     #[cfg(windows)]
     if o.window { return window(o, m, guest, t0, sound, adb); }
+    #[cfg(unix)]
+    if let Some(wl) = wl_win { return unix_window(o, m, guest, t0, sound, adb, wl); }
     // names of the windows that were drawn, for "until"
     let drawn = std::cell::RefCell::new(String::new());
     // where one could tap, for "jelajah"
@@ -515,12 +546,12 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             one::look(&mut m);
             for e in m.events() {
                 let to = match e { Event::Home => String::new(), Event::Open(x) => x, Event::Keyboard(b) => { w.borrow_mut().tell(&format!("keyboard {}", b as i32)); continue; } Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); continue; } Event::Drawn(_) => { fell(&mut m, None); continue; } Event::Other(s) if s.starts_with("fps ") || s.starts_with("typing ") || s.starts_with("caret ") || s.starts_with("url http") || s.starts_with("language ") => { w.borrow_mut().tell(&s); continue; } Event::Other(s) if s.starts_with("reveal ") => { if let Some(p) = outside(&o.data, &o.share, &s[7..]) { println!("{p}"); } continue; } Event::Other(s) if s == "pick" => { let t = tr!("Put the .apk file into {0}/data/app", o.data); tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 5000); continue; } _ => continue };
-                become_(&to, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk);
+                become_(&to, "", t0.elapsed().as_secs_f64(), w.borrow().keep().map(|k| ("--fds", k)), &mut m, &mut adb, &mut talk);
             }
-            if m.vm.exit_code.is_some() { become_("", "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
+            if m.vm.exit_code.is_some() { become_("", "", t0.elapsed().as_secs_f64(), w.borrow().keep().map(|k| ("--fds", k)), &mut m, &mut adb, &mut talk); }
             w.borrow_mut().pump(&mut m);
             let to = w.borrow_mut().open.take();
-            if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
+            if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), w.borrow().keep().map(|k| ("--fds", k)), &mut m, &mut adb, &mut talk); }
             { let mut s = sound.borrow_mut(); s.on = w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
             let now = std::time::Instant::now();
             if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
@@ -827,6 +858,68 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     os::window::end(0);
     #[cfg(not(windows))]
     Ok(())
+}
+
+#[cfg(unix)]
+fn unix_window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: std::rc::Rc<std::cell::RefCell<Sound>>, mut adb: Option<adb::Adb>, wl: std::rc::Rc<std::cell::RefCell<os::window::Window>>) -> Result<(), String> {
+    use os::window::UiAsk;
+    sound.borrow_mut().on = true;
+    let mut next = std::time::Instant::now();
+    let mut close: Option<std::time::Instant> = None;
+    let mut talk = if o.console { console::Talk::new(&mut m, 0) } else { None };
+    let go = |to: &str, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>| -> ! {
+        become_(to, "", t0.elapsed().as_secs_f64(), Some(("--wl-fd", wl.borrow().keep())), m, adb, talk)
+    };
+    loop {
+        let d = m.step(8_000_000);
+        link::turn(&mut m, &o.data);
+        one::look(&mut m);
+        for e in m.events() {
+            match e {
+                Event::Home if close.is_some() => { leave(&mut m); wl.borrow_mut().quit(); return Ok(()); }
+                Event::Home => go("", &mut m, &mut adb, &mut talk),
+                Event::Open(x) => go(&x, &mut m, &mut adb, &mut talk),
+                Event::Drawn(_) => fell(&mut m, None),
+                Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); }
+                Event::Other(s) if s.starts_with("fps ") => wl.borrow_mut().set_fps(s[4..].parse().unwrap_or(0)),
+                Event::Other(s) if s.starts_with("penuh ") => wl.borrow_mut().set_full(s.ends_with('1')),
+                Event::Other(s) if s.starts_with("typing ") => wl.borrow_mut().set_typing(s.ends_with('1')),
+                Event::Other(s) if s.starts_with("reveal ") => if let Some(p) = outside(&o.data, &o.share, &s[7..]) { let _ = std::process::Command::new("xdg-open").arg(&p).spawn(); }
+                Event::Other(s) if s.starts_with("url http") => { let _ = std::process::Command::new("xdg-open").arg(&s[4..]).spawn(); }
+                Event::Other(s) if s == "pick" => tinydroid_core::fw::sysui::toast(&mut m.vm, tr!("Drop an .apk file onto the window to install it"), 5000),
+                _ => {}
+            }
+        }
+        let asks = wl.borrow_mut().pump(&mut m);
+        for a in asks {
+            match a {
+                UiAsk::Turn => m.turn(""),
+                UiAsk::Fps(n) => m.fps(n),
+                UiAsk::Meter => m.tell("Ltinydroid/Setelan;", "meter(Ljava/lang/String;)V", ""),
+                UiAsk::Full(on) => { wl.borrow_mut().set_full(on); m.tell("Ltinydroid/Setelan;", "full(Ljava/lang/String;)V", if on { "1" } else { "0" }); }
+                UiAsk::Net => { let on = !o.cfg.net; let _ = std::fs::write(format!("{}/network", o.data), if on { "1" } else { "0" }); go(&guest, &mut m, &mut adb, &mut talk); }
+                UiAsk::Close => {
+                    if !wl.borrow().ready() || guest.is_empty() || close.is_some() { leave(&mut m); wl.borrow_mut().quit(); return Ok(()); }
+                    close = Some(std::time::Instant::now());
+                    m.key(0, 3, 0); m.key(1, 3, 0);
+                }
+            }
+        }
+        let to = wl.borrow_mut().open.take();
+        if let Some(a) = to { go(&a, &mut m, &mut adb, &mut talk); }
+        if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 2500 || t > 250 && d > 80_000_000 }) { leave(&mut m); wl.borrow_mut().quit(); return Ok(()); }
+        if m.vm.exit_code.is_some() { if close.is_some() { leave(&mut m); wl.borrow_mut().quit(); return Ok(()); } go("", &mut m, &mut adb, &mut talk); }
+        { let mut s = sound.borrow_mut(); if s.pcm.len() >= 960 { wl.borrow_mut().hear(&s.pcm); s.pcm.clear(); } }
+        let now = std::time::Instant::now();
+        if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); wl.borrow_mut().title(&format!("Tinydroid, {} MB RAM{}", (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); }
+        let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });
+        let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
+        if d > 0 {
+            let mut l = adb.as_ref().map_or(vec![], |a| a.socks());
+            l.extend(talk.as_ref().and_then(|t| t.sock()));
+            wl.borrow().sleep(d.min(if close.is_some() { 20_000_000 } else { 1_000_000_000 }), l);
+        }
+    }
 }
 
 /// A game that a graphics card has drawn before gets as many pixels as one will see of it: all of the monitor's if it filled that last time, or those of a window that is bigger
