@@ -13,6 +13,11 @@ import static id.tinydroid.suite.Suite.eq;
 
 /** What apps do wrong: they get an exception for it, or an error, and the device goes on. */
 final class Kebal {
+    /** Begins a task in its constructor and only then sets what that needs. On a phone the task begins a moment later, on another processor, so many an app does this and nobody has noticed. */
+    private static final class Early {
+        private Object needed;
+        Early(java.util.concurrent.Executor e, Runnable without, java.util.concurrent.CountDownLatch done) { e.execute(() -> { if (needed == null) without.run(); done.countDown(); }); needed = new Object(); }
+    }
     static native long rupa(android.graphics.Bitmap b);
     static native int suara();
     static native int kunci(Bitmap b, long[] at);
@@ -200,6 +205,20 @@ final class Kebal {
         s.test("16 MiB of nothing", () -> eq(cadang(), 0));
         s.test("a heap in a place of four gigabytes", () -> eq(sangkar(), 0));
         s.test("native threads that just end", () -> { eq(tamu(), 0); Thread t = guest; LockSupport.unpark(t); t.join(2000); eq(t.isAlive(), false); LockSupport.unpark(t); });
+        s.test("whoever starts something goes on for a moment first", () -> {
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+            android.os.HandlerThread h = new android.os.HandlerThread("early"); h.start(); android.os.Handler post = new android.os.Handler(h.getLooper());
+            java.util.concurrent.Executor[] how = { pool, post::post, r -> new Thread(r).start() };
+            int[] early = new int[how.length];
+            Thread t = new Thread(() -> { for (int k = 0; k < 150; k++) try {
+                int i = k % how.length; java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                // (so that whoever is to do it waits)
+                Thread.sleep(1); new Early(how[i], () -> { early[i]++; }, done); done.await();
+            } catch (InterruptedException e) { return; } });
+            t.start(); t.join(); pool.shutdown(); h.quit();
+            // (the computer may have something else to do in just that moment)
+            for (int n : early) eq(n < 4 ? "in time" : n + " of 50 too early", "in time");
+        });
         s.test("exceptions that cause each other", () -> { Exception a = new Exception("a"), b = new RuntimeException("b", a); a.initCause(b); lingkar(b); });
         s.test("functions of JNI that a library replaces for its own thread", () -> {
             eq(meja(0), 0x10006); eq(meja(1), 77);

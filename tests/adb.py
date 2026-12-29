@@ -2,7 +2,7 @@
 app under development and to no other, what a shell may see, connections in both directions, and what Android Studio, Gradle, Flutter and React Native
 send. The app is tests/dev, built three times: under development, released, and tests for it that somebody else has signed. ADB=<client>, PORT, KEEP=1: the log stays.
 adb.py halves <port>: a message that comes in two halves, which the real adb does only once in a while"""
-import contextlib, hashlib, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import contextlib, hashlib, os, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as XML
 
 def halves(port):
@@ -134,6 +134,42 @@ class Device:
         shutil.copy(f'{self.dir}/log', '/tmp/adb-dev.log'); shutil.rmtree(self.dir)
 
 NOT = f'{re.escape(REL)} is not debuggable. Tinydroid automates only apps under development.$'
+class Page:
+    """The screen as a browser gets it from --serve: a web socket"""
+    def __init__(self, port):
+        self.s = socket.create_connection(('127.0.0.1', port), 10); h = f'127.0.0.1:{port}'; b = b''
+        self.s.sendall(f'GET /ws HTTP/1.1\r\nHost: {h}\r\nOrigin: http://{h}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'.encode())
+        while not b.endswith(b'\r\n\r\n'): b += self.get(1)
+    def get(self, n):
+        d = b''
+        while len(d) < n:
+            x = self.s.recv(n - len(d))
+            if not x: raise EOFError
+            d += x
+        return d
+    def say(self, t): b = t.encode(); self.s.sendall(bytes([0x81, 0x80 | len(b), 0, 0, 0, 0]) + b)
+    def picture(self, t):
+        """How long the next one takes, at most this many seconds"""
+        a = time.time(); seen = False
+        while (left := a + t - time.time()) > 0 and select.select([self.s], [], [], left)[0]:
+            k, n = self.get(2); b = self.get(n if n < 126 else int.from_bytes(self.get(2 if n == 126 else 8), 'big'))
+            # (its first piece begins with the width of the screen, sound with 0)
+            if k & 15 == 2: seen = b[:2] != b'\0\0'
+            if k & 15 != 1 and k & 128 and seen: self.say('ok'); return time.time() - a
+        return t
+def quiet(d):
+    """A device at rest sleeps, and nobody has to wait until something else would have moved: not whoever sends a command, after which nothing more comes, and no finger on the page"""
+    with d.away():
+        d.go('--serve', str(d.port + 1)); d.open(DEV, '--es do still'); d.hears('a page at rest', '^still$')
+        p = Page(d.port + 1); l = {'a command': [], 'a finger on the page': []}
+        while p.picture(1) < 1: pass
+        def took(what, f): a = time.time(); f(); l[what].append(round(time.time() - a, 2)); p.picture(.3)
+        # (it takes some seconds until there is nothing left that it looks after)
+        for _ in range(3):
+            time.sleep(5); took('a command', lambda: d.service(b'shell:dumpsys window'))
+            time.sleep(5); [took('a finger on the page', lambda: (p.say(f't {a} 300 600'), p.picture(3))) for a in (0, 1)]
+        for k, v in l.items(): d.ok(f'at rest: {k}', max(v) < .4, v)
+        p.s.close(); d.p.terminate(); d.p.wait()
 def hands(d):
     """What a program does to an app"""
     asks = lambda: re.search('mCurrentFocus=.*tinydroid.Ask', d.out('dumpsys window'))
@@ -385,7 +421,7 @@ def tools(d):
     r = subprocess.run(['bash', f'{HERE}/tests/bagian/build.sh', f'{d.dir}/parts'], capture_output=True, text=True); S = f'{d.dir}/parts/'; d.says('install-multiple', 0, '^Success$', 'install-multiple', *(S + x for x in ('base.apk', 'config.arm64_v8a.apk', 'config.in.apk'))); d.says('one more part', 0, '^Success$', 'install-multiple', '-p', 'id.tinydroid.bagian', S + 'fitur.apk'); d.eq('all of them are there', len(d.out('pm path id.tinydroid.bagian').split('\n')), 4)
     d.says('uninstall', 0, r'\ASuccess\Z', 'uninstall', 'id.tinydroid.bagian'); d.says('uninstall again', 1, '^Failure \\[DELETE_FAILED_INTERNAL_ERROR\\]$', 'uninstall', 'id.tinydroid.bagian')
 
-PARTS = (hands, scripts, instrument, shell, installer, pictures, network, tools)
+PARTS = (quiet, hands, scripts, instrument, shell, installer, pictures, network, tools)
 def other_dev():
     """The app under its own name, signed with another key"""
     o = f'{HERE}/target/dev2.apk'; b = os.environ.get('ALAT') or os.path.expanduser('~/tinydroid-alat')

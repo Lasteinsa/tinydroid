@@ -54,6 +54,7 @@ The [rule about automation](usage.md#what-tinydroid-does-not-do-and-why) holds f
 | `python3 tests/lang.py` | the texts that people see: each has its translation, none is left over, and both have the same places for names and numbers; `-v` lists what is missing |
 | `cargo test --profile quick -p tinydroid-core jit` | the ARM64 translator against the interpreter |
 | `python3 tests/patterns.py > /tmp/p.txt; TINYDROID_PATTERNS=/tmp/p.txt TINYDROID_SYS=$PWD/image cargo test --profile quick -p tinydroid-core patterns` | regular expressions against those of the ICU of this computer, which Android has them from |
+| `python3 tests/order.py > /tmp/o.txt; TINYDROID_ORDER=/tmp/o.txt TINYDROID_SYS=$PWD/image cargo test --profile quick -p tinydroid-core collate` | the same for the order of words in 98 languages |
 | `cargo test --profile quick -p tinydroid-core -p tinydroid` | unit tests; with `TINYDROID_SYS=$PWD/image` also those that need fonts and ICU data from the image |
 
 `tests/suite.sh` takes more arguments for the program. `--prop debug.tes=word,word` runs only the tests with these words in their names.
@@ -73,6 +74,7 @@ These variables make rare paths common. `semua.sh` uses some of them for `suite2
 | `TINYDROID_STEPS=100` | the collector always marks in small steps |
 | `TINYDROID_OLD=0` | packed pages are packed again at once, not after 30 seconds |
 | `TINYDROID_PHOTOS=0` | a picture that came from a JPEG loses its pixels as soon as nobody holds it, and is decoded again when somebody looks |
+| `TINYDROID_LOUD=1` | programs that an app starts write their log to the error output |
 | `TINYDROID_JAVA=16` | the Java heap gets its dictionary once 16 of its pages are packed, not 2048 |
 | `TINYDROID_ANSWERS=1` | there is hardly room for the answers to what a number in a DEX file stands for, so they are looked up again and again |
 | `TINYDROID_NEAR=3` | a random third of all classes and methods counts as used often, so their order changes |

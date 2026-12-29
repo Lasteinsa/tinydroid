@@ -494,7 +494,7 @@ int Java_id_tinydroid_suite_Asli_pintu(void *env, void *cls) {
 // ---- a local socket with a path ----
 struct local { unsigned short kind; char path[108]; };
 int bind(int, const void *, unsigned), listen(int, int), accept(int, void *, unsigned *), connect(int, const void *, unsigned), getsockname(int, void *, unsigned *), getpeername(int, void *, unsigned *), socket(int, int, int), unlink(const char *), access(const char *, int);
-int strcmp(const char *, const char *);
+int strcmp(const char *, const char *), strncmp(const char *, const char *, u64); long getxattr(const char *, const char *, void *, u64);
 int Java_id_tinydroid_suite_Asli_rumah(void *env, void *cls, void *dir) {
     int n = 0; struct local a = { 1 }, b = { 9 }; unsigned k = sizeof b; const char *d = (*(const char *(***)(void *, void *, void *))env)[169](env, dir, 0); snprintf(a.path, sizeof a.path, "%s/pintu", d);
     int s = socket(1, 1, 0), c = socket(1, 1, 0), x; unlink(a.path);
@@ -508,10 +508,13 @@ int Java_id_tinydroid_suite_Asli_rumah(void *env, void *cls, void *dir) {
     // the file is still there: nobody answers, and the name is taken until it goes
     OK(connect(c, &a, sizeof a) == -1 && *__errno() == 111); OK(bind(s, &a, sizeof a) == -1 && *__errno() == 98);
     OK(unlink(a.path) == 0 && bind(s, &a, sizeof a) == 0 && unlink(a.path) == 0); close(s); close(c);
+    // what SELinux calls the folder: how long that is, a place that is too small, the name
+    char v[128]; long m = getxattr(d, "security.selinux", 0, 0); OK(m > 25 && m < 128 && getxattr(d, "security.selinux", v, 9) == -1 && *__errno() == 34);
+    OK(getxattr(d, "security.selinux", v, 128) == m && !v[m - 1] && !strncmp(v, "u:object_r:app_data_file:s0", 27)); OK(getxattr(d, "user.none", v, 128) == -1 && *__errno() == 61);
     return n;
 }
 // ---- symbolic links, as programs unpack them ----
-int symlink(const char *, const char *), open(const char *, int, ...), chdir(const char *); long readlink(const char *, char *, u64); char *realpath(const char *, char *), *getcwd(char *, u64);
+unsigned long getauxval(unsigned long); int symlink(const char *, const char *), open(const char *, int, ...), chdir(const char *); long readlink(const char *, char *, u64); char *realpath(const char *, char *), *getcwd(char *, u64);
 int Java_id_tinydroid_suite_Asli_pautan(void *env, void *cls, void *dir) {
     int n = 0; static char b[4096], old[4096]; const char *d = (*(const char *(***)(void *, void *, void *))env)[169](env, dir, 0); getcwd(old, sizeof old); OK(chdir(d) == 0);
     int f = open("satu", 0102, 0600); OK(write(f, "1", 1) == 1); close(f); unlink("dua");
@@ -519,6 +522,7 @@ int Java_id_tinydroid_suite_Asli_pautan(void *env, void *cls, void *dir) {
     f = open("dua", 0); OK(read(f, b, 9) == 1 && b[0] == '1'); close(f);
     OK(readlink("dua", b, 99) == 4 && b[3] == 'u'); OK(open("dua", 0100000) == -1 && *__errno() == 40);
     OK(realpath("dua", b) && b[0] == '/' && b[1] == 'd'); long k = 0; while (b[k]) k++; OK(k > 5 && !strcmp(b + k - 5, "/satu"));
+    OK(realpath("/proc/self/exe", b) && !strcmp(b, "/system/bin/app_process64")); OK(realpath((const char *)getauxval(31), b) && !strcmp(b, "/system/bin/app_process64"));
     OK(unlink("dua") == 0 && access("satu", 0) == 0 && access("dua", 0) == -1); chdir(old);
     return n;
 }
@@ -596,4 +600,42 @@ int Java_id_tinydroid_suite_Asli_jaringan(void **env, void *cls) {
     unsigned char *b = r->addr; if (b[2] != 1 || b[3] != 187 || b[4] != 10 || b[5] != 1 || b[6] != 2 || b[7] != 3) return 4;
     done(r);
     return ask(0, "not a number", 0, &want, &r) == 8 ? 0 : 5;
+}
+
+// methods marked with @CriticalNative: neither environment nor class come first, whether they are found by name or registered
+long Java_id_tinydroid_suite_Asli_bare(int a, long b, float c, double d, int e, long f, int g, int h, int i, int j, long k) {
+    return c == 3.5f && d == 4.25 && a == 1 && b == 2 && e == 5 && f == 6 && g == 7 && h == 8 && i == 9 && j == 10 && k == 11 ? 1234567891011 : -1;
+}
+static double third(double x) { return x / 3; }
+int Java_id_tinydroid_suite_Asli_register(void ***env, void *cls) {
+    struct { const char *name, *sig; void *fn; } m = { "third", "(D)D", third };
+    return ((int (*)(void *, void *, const void *, int))(*env)[215])(env, cls, &m, 1);
+}
+
+/** Calls run(), has what it throws written to the log and forgets it. Was there something? */
+unsigned char Java_id_tinydroid_suite_Asli_describe(void ***env, void *cls, void *r) {
+    void **e = *env; void *k = ((void *(*)(void *, void *))e[31])(env, r), *m = ((void *(*)(void *, void *, const char *, const char *))e[33])(env, k, "run", "()V");
+    ((void (*)(void *, void *, void *, ...))e[61])(env, r, m);
+    unsigned char had = ((unsigned char (*)(void *))e[228])(env);
+    ((void (*)(void *))e[16])(env); ((void (*)(void *))e[17])(env);
+    return had;
+}
+
+// letters that are not ASCII: the C library asks ICU's data for their kind, their capitals and their width. One bit for each right answer
+int iswalpha(unsigned), iswupper(unsigned), iswprint(unsigned), iswspace(unsigned), iswpunct(unsigned), iswdigit(unsigned), wcwidth(int); unsigned towupper(unsigned), towlower(unsigned);
+int Java_id_tinydroid_suite_Asli_letters(void) {
+    int v[] = { iswalpha(0xe9), iswalpha(0x4e2d), !iswalpha(0xd7), iswupper(0xc9), towupper(0xe9) == 0xc9, towlower(0x416) == 0x436, iswprint(0x20ac), !iswprint(0x378), iswspace(0x2003), iswpunct(0xbf), iswdigit(0x664),
+        wcwidth(0x4e2d) == 2, wcwidth(0xe9) == 1, !wcwidth(0x301), wcwidth(0x1f600) == 2, !wcwidth(0x1161), wcwidth(0xac00) == 2 }, r = 0;
+    for (int i = 0; i < 17; i++) r |= !!v[i] << i;
+    return r;
+}
+
+// a large array comes as itself and not as a copy: what is written there has arrived without being given back, also when it is given back as unchanged. A small one is a copy
+int Java_id_tinydroid_suite_Asli_itself(void **env, void *cls, void *large, void *small) {
+    void **e = *env; char copy = 7; int n = 0;
+    int *(*get)(void *, void *, char *) = e[187], *(*lend)(void *, void *, char *) = e[222]; void (*back)(void *, void *, int *, int) = e[195], (*returns)(void *, void *, int *, int) = e[223];
+    int *p = get(env, large, &copy); OK(p && !copy); p[0] = 1; p[99999] = 2;
+    int *q = lend(env, large, &copy); OK(q == p && !copy); returns(env, large, q, 0); back(env, large, p, 2); OK(p[0] == 1 && p[99999] == 2);
+    copy = 7; q = get(env, small, &copy); OK(q && copy == 1); q[0] = 3; back(env, small, q, 2);
+    return n;
 }

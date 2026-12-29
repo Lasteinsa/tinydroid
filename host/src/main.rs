@@ -179,8 +179,14 @@ fn become_(open: &str, script: &str, age: f64, keep: Option<(&'static str, Strin
     leave(m);
     os::again(&v)
 }
+/// What the next process shows as soon as it has a picture, and for how many ms
+const SAY: &str = "TINYDROID_SAY";
 /// The last thing before another process goes on, or none.
-fn leave(m: &mut Machine) { tinydroid_core::adb::exec::end(&mut m.vm); card::end(); web::end(); m.vm.ext.files.fs.sync(); tally::keep(m); std::env::set_var("TINYDROID_WROTE", disk::keep()); }
+fn leave(m: &mut Machine) {
+    // an app that closes at once has often said why: that can be read for as long as it wanted
+    if let (Some((t, at)), false, false) = (&m.vm.ext.fw.ui.toast, m.vm.ext.fw.pkg == "id.tinydroid.home", std::env::var_os(SAY).is_some()) { std::env::set_var(SAY, format!("{} {}", at.saturating_sub(m.vm.host.now()) / 1_000_000, t.replace('\0', "").chars().take(500).collect::<String>())); }
+    tinydroid_core::adb::exec::end(&mut m.vm); card::end(); web::end(); m.vm.ext.files.fs.sync(); tally::keep(m); std::env::set_var("TINYDROID_WROTE", disk::keep());
+}
 /// How much went to the disk
 fn wrote() -> String { format!("written to the disk: {:.1} MB; only in RAM: {:.1} MB", os::written() as f64 / 1048576., disk::ram() as f64 / 1048576.) }
 #[cfg(windows)]
@@ -414,7 +420,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     });
     if o.program {
         return prog::be(|lent| {
-            let host = Box::new(H { data: o.data.clone(), shelf: None, t0: std::time::Instant::now(), seen: Default::default(), /* its output is that of the program */ quiet: 8, net: net::Net::new(o.cfg.net, o.proxy.clone()), sound: Default::default(), view: View::Nowhere, fonts: Default::default() });
+            let host = Box::new(H { data: o.data.clone(), shelf: None, t0: std::time::Instant::now(), seen: Default::default(), /* its output is that of the program */ quiet: if cfg!(feature = "trace") && std::env::var_os("TINYDROID_LOUD").is_some() { 0 } else { 8 }, net: net::Net::new(o.cfg.net, o.proxy.clone()), sound: Default::default(), view: View::Nowhere, fonts: Default::default() });
             let mut fs = os::fs::HostFs::new(&o.sys, &o.data);
             if !o.share.is_empty() { let _ = fs.share(&o.share); }
             for x in lent.chunks(2) { fs.bind(&x[0], &x[1]); }
@@ -526,7 +532,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             for e in m.events() {
                 if let Event::Other(s) = &e { if s.starts_with("spots ") { *spots.borrow_mut() = s.clone(); continue; } }
                 println!("{:7.3} {:?}", t0.elapsed().as_secs_f64(), e);
-                if let Event::Drawn(n) = &e { drawn.borrow_mut().push_str(n); if first.get().1 == 0 { first.set((m.vm.host.now(), os::spent())); } }
+                if let Event::Drawn(n) = &e { fell(m, None); drawn.borrow_mut().push_str(n); if first.get().1 == 0 { first.set((m.vm.host.now(), os::spent())); } }
                 let to = match e { Event::Home => String::new(), Event::Open(x) => x, Event::Crash(_) => { tally::crashed(); continue; } _ => continue };
                 // one app at a time: the next one gets a process without any past
                 let left = end.saturating_sub(m.vm.host.now()) / 1_000_000;
@@ -534,6 +540,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
                 become_(&to, &rest, t0.elapsed().as_secs_f64(), None, m, &mut adb, &mut None);
             }
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(m)));
+            let d = m.rest(d);
             let now = m.vm.host.now();
             if now >= end || m.vm.exit_code.is_some() { break; }
             if d > 0 {
@@ -564,6 +571,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
+            let d = m.rest(d);
             if d > 0 {
                 #[allow(unused_mut)]
                 let mut l = adb.as_ref().map_or(vec![], |a| a.socks());
@@ -921,6 +929,7 @@ fn unix_window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, so
         if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); wl.borrow_mut().title(&format!("Tinydroid, {} MB RAM{}", (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); }
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });
         let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
+        let d = m.rest(d);
         if d > 0 {
             let mut l = adb.as_ref().map_or(vec![], |a| a.socks());
             l.extend(talk.as_ref().and_then(|t| t.sock()));
@@ -979,7 +988,6 @@ fn window_first(o: &mut Opt) -> Result<(), String> {
 fn details() -> &'static str { tr!("The details are in the storage folder, in the file tinydroid.log.") }
 /// An app has crashed (which, why; without a reason it did not answer any more and opens again): its process ends in a moment, so the next one, which is the home screen, tells the user.
 fn fell(m: &mut Machine, what: Option<(&str, &str)>) {
-    const SAY: &str = "TINYDROID_SAY";
     if let Some((app, why)) = what {
         tally::crashed();
         let at = apk(app);
@@ -990,8 +998,8 @@ fn fell(m: &mut Machine, what: Option<(&str, &str)>) {
         // (core/src/a64/proc.rs; everything else is an exception of Java, in English on every phone)
         let why = why.strip_prefix("it closed itself, code ").map_or(why.into(), |c| tr!("it closed itself (code {0})", c));
         let t = if why.is_empty() { tr!("{0} didn't respond and was opened again.", n) } else { tr!("{0} has stopped: {1}.", n, why.chars().take(140).collect::<String>().replace('\0', "")) };
-        std::env::set_var(SAY, format!("{t} {}", details()));
-    } else if let Ok(t) = std::env::var(SAY) { std::env::remove_var(SAY); tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 9000); }
+        std::env::set_var(SAY, format!("9000 {t} {}", details()));
+    } else if let Ok(t) = std::env::var(SAY) { std::env::remove_var(SAY); if let Some((ms, t)) = t.split_once(' ') { tinydroid_core::fw::sysui::toast(&mut m.vm, t, ms.parse().unwrap_or(0)); } }
 }
 #[cfg(windows)]
 fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: std::rc::Rc<std::cell::RefCell<Sound>>, mut adb: Option<adb::Adb>) -> Result<(), String> {
@@ -1096,6 +1104,6 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         // messages wake this loop up, sockets do not: look often while somebody is connected
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });
         let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
-        d.min(if close.is_some() { 20_000_000 } else { 1_000_000_000 })
+        m.rest(d).min(if close.is_some() { 20_000_000 } else { 1_000_000_000 })
     })
 }

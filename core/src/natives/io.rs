@@ -22,6 +22,11 @@ pub fn errno<T>(vm: &mut Vm, f: &str, e: i32) -> Result<T, Trap> {
     let m = vm.method(c, "<init>", "(Ljava/lang/String;I)V");
     Err(Trap::call(m, &[o, s, e as u32]).then(|_, st, _| Err(Trap::Throw(st[0])), &[o], 1))
 }
+/// An attribute of a file. Nobody can give it one here, so all that it has is what SELinux calls it. File managers show that and complain when it is missing.
+pub fn attribute(vm: &mut Vm, p: &str, name: &str, follow: bool) -> Result<String, i32> {
+    crate::a64::proc::stat_path(vm, p, follow)?;
+    if name == "security.selinux" { Ok(crate::adb::cmds::label(vm.ext.uid(), vm.ext.fw.target, p)) } else { Err(61) }
+}
 /// What went wrong, in the words of Android's C library (bionic). The system below may have other numbers, and speaks its own language.
 pub fn words(e: i32) -> Option<&'static str> {
     Some(match e {
@@ -33,7 +38,7 @@ pub fn words(e: i32) -> Option<&'static str> {
         28 => "No space left on device", 29 => "Illegal seek", 30 => "Read-only file system", 31 => "Too many links", 32 => "Broken pipe",
         33 => "Math argument out of domain of func", 34 => "Math result not representable", 35 => "Resource deadlock would occur", 36 => "File name too long",
         37 => "No record locks available", 38 => "Function not implemented", 39 => "Directory not empty", 40 => "Too many symbolic links encountered",
-        75 => "Value too large for defined data type", 84 => "Illegal byte sequence", 88 => "Socket operation on non-socket", 89 => "Destination address required",
+        61 => "No data available", 62 => "Timer expired", 71 => "Protocol error", 74 => "Not a data message", 75 => "Value too large for defined data type", 84 => "Illegal byte sequence", 88 => "Socket operation on non-socket", 89 => "Destination address required",
         90 => "Message too long", 91 => "Protocol wrong type for socket", 92 => "Protocol not available", 93 => "Protocol not supported",
         94 => "Socket type not supported", 95 => "Operation not supported on transport endpoint", 96 => "Protocol family not supported",
         97 => "Address family not supported by protocol", 98 => "Address already in use", 99 => "Cannot assign requested address", 100 => "Network is down",
@@ -41,7 +46,7 @@ pub fn words(e: i32) -> Option<&'static str> {
         104 => "Connection reset by peer", 105 => "No buffer space available", 106 => "Transport endpoint is already connected",
         107 => "Transport endpoint is not connected", 108 => "Cannot send after transport endpoint shutdown", 109 => "Too many references: cannot splice",
         110 => "Connection timed out", 111 => "Connection refused", 112 => "Host is down", 113 => "No route to host", 114 => "Operation already in progress",
-        115 => "Operation now in progress", 116 => "Stale NFS file handle", 122 => "Quota exceeded", 125 => "Operation Canceled", _ => return None
+        115 => "Operation now in progress", 116 => "Stale NFS file handle", 117 => "Structure needs cleaning", 121 => "Remote I/O error", 122 => "Quota exceeded", 125 => "Operation Canceled", _ => return None
     })
 }
 pub fn why(e: i32) -> String { words(e).map_or_else(|| format!("Unknown error {e}"), |s| s.into()) }
@@ -123,6 +128,7 @@ pub fn look_again(vm: &mut Vm, until: u64) -> Trap {
 }
 pub fn wake_io(vm: &mut Vm) {
     vm.ext.files.stirred = false;
+    vm.ext.files.news += 1;
     for h in std::mem::take(&mut vm.ext.files.lost) { vm.host.net_close(h); }
     vm.ext.files.watch.rang.set(false);
     let lp = &vm.ext.fw.loopers;
@@ -381,7 +387,7 @@ pub fn register(n: &mut Nats) {
         }
     });
     n.n("munmap", |vm, a| { let p = a.j(1) as u64; if vm.ext.nmem.contains_key(&p) { crate::nfree(vm, p); } else { vm.ext.files.fs.unmap(p as usize as *mut u8, a.j(3) as usize); } Ok(0) });
-    n.n("getpid", |_, _| Ok(4321));
+    n.n("getpid", |vm, _| Ok(vm.pid() as u64));
     n.n("kill", |vm, a| if crate::fw::os::kill(vm, a.i(1), a.i(2))? { Ok(0) } else { errno(vm, "kill", 3) });
     n.n("getppid", |_, _| Ok(1));
     n.n("gettid", |vm, _| Ok(vm.tid() as u64));
@@ -422,7 +428,10 @@ pub fn register(n: &mut Nats) {
     n.n("gai_strerror", |vm, a| Ok(vm.str_new(match a.i(1) { 2 => "Temporary failure in name resolution", 5 => "ai_family not supported", 8 => "hostname nor servname provided, or not known", _ => "No address associated with hostname" }) as u64));
     n.n("statvfs", statvfs);
     n.n("fstatvfs", statvfs);
-    n.n("getxattr", |vm, _| errno(vm, "getxattr", 61));
+    n.n("getxattr", |vm, a| {
+        let (p, name) = (vm.str_get(a.r(1)), vm.str_get(a.r(2)));
+        match attribute(vm, &p, &name, true) { Ok(v) => Ok(vm.arr_bytes(format!("{v}\0").as_bytes()) as u64), Err(x) => errno(vm, "getxattr", x) }
+    });
     n.n("listxattr", |vm, _| Ok(vm.arr_strs(&[]) as u64));
     n.n("umaskImpl", |_, _| Ok(0o77));
     n.n("isatty", |vm, a| { let fd = fd_int(vm, a.r(1)); Ok(crate::vfs::pty_of(&vm.ext.files, fd).is_some() as u64) });
@@ -453,13 +462,19 @@ pub fn register(n: &mut Nats) {
         Err(Trap::call(m, &[o, s, code]).then(|_, st, _| Err(Trap::Throw(st[0])), &[o], 1))
     }
     n.n("getnameinfo", |vm, a| {
-        // Inet6Address asks here for its digits; a name for them has only this device itself, there is nobody to ask for others
+        // Inet6Address asks here for its digits, others for a name. This device has one, and the name servers of the computer know those of others
         if a.r(1) == 0 { return err(NPE, "address == null"); }
         let b = inet_bytes(vm, a.r(1));
         let ip: std::net::IpAddr = match (<[u8; 4]>::try_from(&b[..]), <[u8; 16]>::try_from(&b[..])) { (Ok(x), _) => x.into(), (_, Ok(x)) => x.into(), _ => return gai(vm, "getnameinfo", 5) };
         let (digits, named) = (a.i(2) & 2 != 0, a.i(2) & 4 != 0);
         if !digits && ip.is_loopback() { return Ok(vm.str_new(if b.len() == 4 { "localhost" } else { "ip6-localhost" }) as u64); }
-        if !digits && named { return gai(vm, "getnameinfo", 8); }
+        if !digits && named {
+            if let std::net::IpAddr::V4(x) = ip {
+                let [a, b, c, d] = x.octets();
+                match vm.host.resolve(&format!("{d}.{c}.{b}.{a}.in-addr.arpa")) { Err(EAGAIN) => return Err(look_again(vm, u64::MAX)), Ok(v) if !v.is_empty() => return Ok(vm.str_new(&String::from_utf8_lossy(&v[0])) as u64), _ => {} }
+            }
+            return gai(vm, "getnameinfo", 8);
+        }
         let mut s = match ip { std::net::IpAddr::V6(x) if b[..12] == [0; 12] && b[12..14] != [0; 2] => format!("::{}", std::net::Ipv4Addr::from(u32::from_be_bytes(x.octets()[12..].try_into().unwrap()))), ip => ip.to_string() };
         if ip.is_ipv6() { let h = vm.get_field(a.r(1), "holder6") as Ref; match vm.get_field(h, "scope_id") as u32 { 0 => {} 1 => s += "%lo", 2 => s += "%wlan0", n => s += &format!("%{n}") } }
         Ok(vm.str_new(&s) as u64)
@@ -666,7 +681,7 @@ pub fn register(n: &mut Nats) {
         vm.ext.files.patient = None;
         match r { Err(crate::vfs::SOON) => Err(soon(vm)), Ok(fd) => { let _ = vm.ext.files.close(fd); Ok(1) } Err(EEXIST) => Ok(0), Err(e) => err("Ljava/io/IOException;", if e == ENOENT { "No such file or directory" } else { "Permission denied" }) }
     });
-    n.n("list0", |vm, a| { let p = fpath(vm, a.r(1)); Ok(match vm.ext.files.list(&p) { Ok(v) => vm.arr_strs(&v) as u64, Err(_) => 0 }) });
+    n.n("list0", |vm, a| { let p = fpath(vm, a.r(1)); Ok(match crate::a64::proc::list(vm, &p) { Ok(v) => vm.arr_strs(&v) as u64, Err(_) => 0 }) });
     n.n("createDirectory0", |vm, a| { let p = fpath(vm, a.r(1)); Ok(vm.ext.files.fs.mkdir(&p).is_ok() as u64) });
     n.n("getSpace0", |vm, a| { let (f, t) = vm.ext.files.fs.space(); Ok(if a.i(2) == 0 { t } else { f }) });
     // java.util.prefs keeps its settings in files with a lock, and a timer writes them every 30 s: what it does not expect there ends the app

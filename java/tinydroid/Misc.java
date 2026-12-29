@@ -307,7 +307,7 @@ public final class Misc {
             }
         }
         private final ArrayList<One> all = new ArrayList<>();
-        private final Handler h = new Handler(Looper.getMainLooper());
+        private final Handler h = new Handler(Boot.looper);
         /** One that is set again takes the place of the one before. */
         public void set(String pkg, int type, long at, long win, long every, int flags, PendingIntent op, IAlarmListener l, String tag, WorkSource ws, AlarmManager.AlarmClockInfo info) {
             One o = new One();

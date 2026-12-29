@@ -5,6 +5,7 @@ use super::cpu::*;
 use super::elfw::{self, Sym};
 use super::proc::*;
 use crate::ghost;
+use crate::uchar;
 use crate::vm::*;
 use std::collections::HashMap;
 
@@ -21,6 +22,7 @@ fn reg() -> &'static Reg {
         // stands in for an ifunc resolver; the word after it is the function's number
         r.f("<resolver>", |vm, c| Ok(vm.proc().stubs + unsafe { *(c.cpu.pc as usize as *const u32) } as u64 * 8));
         libc(&mut r);
+        for (n, f) in LETTERS { r.f(n, *f); }
         super::jni::functions(&mut r);
         super::ndk::functions(&mut r);
         super::parts::functions(&mut r);
@@ -30,6 +32,7 @@ fn reg() -> &'static Reg {
         super::sound::functions(&mut r);
         super::gl::functions(&mut r);
         super::ff::functions(&mut r);
+        super::own::functions(&mut r);
         S(r)
     }).0
 }
@@ -80,9 +83,27 @@ pub fn exports(d: &[u8]) -> Vec<(String, u64, u8, u64)> {
     v
 }
 const STUBS: &[&str] = &["liblog", "libandroid", "libEGL", "libGLESv1_CM", "libGLESv2", "libGLESv3", "libOpenSLES", "libOpenMAXAL", "libaaudio", "libmediandk", "libjnigraphics", "libvulkan", "libnativewindow", "libcamera2ndk", "libsync", "libbinder_ndk"];
+/// ICU's library, as far as the C library asks for it: the kind of a letter that is not ASCII, how wide it is, its capital. Without it such letters cannot be printed in a terminal
+const LETTERS: &[(&str, HleFn)] = &[
+    ("u_charType_android", |_, c| Ok(uchar::value(c.cpu.x[0] as u32, 0x1005) as u64)),
+    ("u_hasBinaryProperty_android", |_, c| Ok(uchar::value(c.cpu.x[0] as u32, c.cpu.x[1] as u32) as u64)),
+    ("u_getIntPropertyValue_android", |_, c| Ok(uchar::value(c.cpu.x[0] as u32, c.cpu.x[1] as u32) as u64)),
+    ("u_isdigit_android", |_, c| Ok((uchar::kind(c.cpu.x[0] as u32) == 9) as u64)),
+    ("u_ispunct_android", |_, c| Ok(matches!(uchar::kind(c.cpu.x[0] as u32), 20..=24 | 29 | 30) as u64)),
+    ("u_tolower_android", |_, c| Ok(uchar::lower(c.cpu.x[0] as u32) as u64)),
+    ("u_toupper_android", |_, c| Ok(uchar::upper(c.cpu.x[0] as u32) as u64)),
+];
 /// Contents of a platform library that is ours, made when it is first opened.
 pub fn lazy(vm: &mut Vm, path: &str) -> Option<Vec<u8>> {
     let n = path.strip_prefix("/system/lib64/")?.strip_suffix(".so")?;
+    if n == "libandroidicu" {
+        // (a program with a process of its own has not opened the data yet)
+        if let Some(d) = crate::natives::bundle::icu(vm) { uchar::open(d); }
+        let syms: Vec<Sym> = LETTERS.iter().enumerate().map(|(i, x)| Sym { name: x.0.into(), off: i as u32 * 8, size: 8, func: true }).collect();
+        let text: Vec<u8> = LETTERS.iter().flat_map(|x| [hlt(id(x.0).unwrap()), RET]).flat_map(u32::to_le_bytes).collect();
+        return Some(elfw::build(Some("libandroidicu.so"), &["libc.so"], &syms, &text, &[], None));
+    }
+    if path == super::own::FILE { return Some(super::own::library()); }
     if !STUBS.contains(&n) { return None; }
     let d = vm.ext.files.map_file(path)?;
     let mut text: Vec<u8> = vec![];
@@ -108,6 +129,8 @@ pub fn lazy(vm: &mut Vm, path: &str) -> Option<Vec<u8>> {
     // each of the real ones needs these: a library of an app that names only libandroid finds the functions of libc through it
     Some(elfw::build(Some(&format!("{n}.so")), &["libc.so", "libm.so", "libdl.so"], &syms, &text, &data, None))
 }
+/// The program that all apps are started with. Here it only leads to the linker, but it is asked for by name
+pub const APP: &str = "/system/bin/app_process64";
 /// Prepare everything the linker is about to look for.
 pub fn install(vm: &mut Vm) {
     let r = reg();
@@ -135,14 +158,16 @@ pub fn install(vm: &mut Vm) {
     pr.ret = p;
     pr.park = p;
     let e = exe(&hlt(0).to_le_bytes());
-    vm.ext.files.synth.insert("/system/bin/tinydroid".into(), std::rc::Rc::new(e));
+    vm.ext.files.synth.insert(APP.into(), std::rc::Rc::new(e));
     // libc: which of its functions are replaced, and where others are
     let path = "/apex/com.android.runtime/lib64/bionic/libc.so";
     if let Some(d) = vm.ext.files.map_file(path) {
         let mut patch = vec![];
         let mut fns = vec![];
         for (name, v, ty, _) in exports(d) {
-            let k = if ty == 2 || ty == 10 { LIBC.iter().position(|n| *n == name).and_then(|_| id(&name)) } else { None };
+            // a program hands out its memory itself: with that it can be its own child (child.rs)
+            let own = !vm.ext.native.exe.is_empty();
+            let k = if ty == 2 || ty == 10 { LIBC.iter().position(|n| *n == name).filter(|i| !own || !MEMORY.contains(i)).and_then(|_| id(&name)) } else { None };
             if let Some(k) = k { patch.push((v, ty == 10, p + k as u64 * 8)); }
             if WANT.contains(&name.as_str()) { fns.push((name, v)); }
         }
@@ -170,9 +195,11 @@ pub fn mapped(vm: &mut Vm, va: u64, off: u64, len: u64, exec: bool) {
     let p = vm.proc();
     for (n, v) in std::mem::take(&mut p.want) { p.fns.insert(n, base + v); }
 }
-const WANT: &[&str] = &["pthread_create", "pthread_exit", "__system_property_get", "environ", "exit", "fflush"];
+const WANT: &[&str] = &["pthread_create", "pthread_exit", "pthread_key_create", "pthread_setspecific", "__system_property_get", "environ", "exit", "fflush"];
 
 // ---- libc ----
+/// Which of them hand out memory
+const MEMORY: std::ops::Range<usize> = 11..30;
 const LIBC: &[&str] = &["memcpy", "memmove", "memset", "memcmp", "memchr", "strlen", "strnlen", "strcmp", "strncmp", "strchr", "strrchr", "malloc", "free", "calloc", "realloc", "memalign", "posix_memalign", "aligned_alloc", "malloc_usable_size", "valloc", "pvalloc", "mallinfo", "mallopt", "malloc_info", "android_mallopt", "reallocarray", "malloc_iterate", "malloc_disable", "malloc_enable", "malloc_backtrace",
     "__system_property_get", "__system_property_find", "__system_property_read", "__system_property_read_callback", "__system_property_foreach", "__system_property_set", "__system_properties_init", "__system_property_serial", "__system_property_area_serial", "android_set_abort_message", "getaddrinfo", "freeaddrinfo", "android_fdsan_exchange_owner_tag", "android_fdsan_close_with_tag", "android_get_device_api_level", "getifaddrs", "freeifaddrs", "getentropy", "arc4random", "arc4random_uniform", "arc4random_buf"];
 /// Who holds native memory: TINYDROID_NATIVE=1 and the script command "native" (builds with "trace").

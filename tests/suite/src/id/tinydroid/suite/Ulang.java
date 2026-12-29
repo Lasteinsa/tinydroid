@@ -77,6 +77,10 @@ public class Ulang extends Activity {
         }
     }
 
+    /** Has nothing to do here, says so, and goes */
+    public static class Pamit extends Activity {
+        @Override protected void onCreate(Bundle b) { super.onCreate(b); android.widget.Toast.makeText(this, "There is nothing to do here", android.widget.Toast.LENGTH_LONG).show(); finish(); }
+    }
     /** Cannot live with what it has kept */
     public static class Gagal extends Activity {
         @Override protected void onCreate(Bundle b) { super.onCreate(b); Log.i("Ulang", "falls: " + (b == null ? "new" : "again") + " " + ends(this)); if (b != null) throw new IllegalStateException("nobody has set this"); }

@@ -318,7 +318,7 @@ final class Adb {
     /** What `am start -W` says once the app is on the screen; `since`: when it was started, in ms since 1970 */
     private void shown(String how, long since) {
         later = true;
-        Handler h = new Handler(Looper.getMainLooper());
+        Handler h = new Handler(Boot.looper);
         long end = SystemClock.uptimeMillis() + 10_000;
         h.postDelayed(new Runnable() { public void run() {
             Atm.Act a = Atm.get().resumed;

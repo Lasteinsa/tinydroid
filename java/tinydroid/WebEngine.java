@@ -2,7 +2,6 @@ package tinydroid;
 
 import android.graphics.Bitmap;
 import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.util.SparseArray;
 import java.io.File;
@@ -25,7 +24,7 @@ final class WebEngine {
     private static int ids, count;
     private static final SparseArray<Done> waits = new SparseArray<>();
     static final SparseArray<WebPage> pages = new SparseArray<>();
-    static final Handler main = new Handler(Looper.getMainLooper());
+    static final Handler main = new Handler(Boot.looper);
     private static File folder;
     static File folder() {
         if (folder != null) return folder;

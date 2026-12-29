@@ -73,6 +73,8 @@ Tinydroid is made for trying and developing apps, so it cannot be used to run a 
 
 Apps made with Android's own views, Jetpack Compose, Flutter, React Native, web pages inside, or C and C++. OpenGL ES 3, video in H.264 and H.265, sound, files, the clipboard, split APKs, and the network.
 
+368 free apps from F-Droid were tried with it: 169 do what they are for, 179 start but mostly want an account, a server or a second device before they show more, and 20 do not work. [The list](docs/apps.md)
+
 Not there: camera, Bluetooth, Google Play and everything that needs it, 32-bit libraries. Heavy 3D games stutter without a graphics card. Web pages inside apps need Chrome or Chromium on the computer. [All limitations](docs/usage.md#limitations)
 
 ## Contributing

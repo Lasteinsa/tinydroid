@@ -70,10 +70,13 @@ int Java_id_tinydroid_suite_Parts_files(void *env, void *cls, int a, int b) {
 }
 static void *worker(void *x) { return (void *)(long)children(); }
 int Java_id_tinydroid_suite_Parts_childrenElsewhere(void *env, void *cls) { long t; void *r; pthread_create(&t, 0, worker, 0); pthread_join(t, &r); return (int)(long)r; }
+static char *prog(void) {
+    static char dir[256]; extern int dladdr(const void *, void *); struct { const char *file; void *base; const char *sym; void *at; } i; if (!dladdr((void *)children, &i)) return "";
+    int k = strlen(i.file); for (; i.file[k - 1] != '/'; k--) { } for (int j = 0; j < k; j++) dir[j] = i.file[j]; for (int j = 0; j < 14; j++) dir[k + j] = "libprogram.so"[j]; return dir;
+}
 /** A program of the app: its output, its exit code */
 int Java_id_tinydroid_suite_Parts_program(void *env, void *cls) {
-    static char dir[256]; int n = 0, p[2], q[2], s; char b[256];
-    extern int dladdr(const void *, void *); struct { const char *file; void *base; const char *sym; void *at; } i; OK(dladdr((void *)children, &i)); int k = strlen(i.file); for (; i.file[k - 1] != '/'; k--) { } for (int j = 0; j < k; j++) dir[j] = i.file[j]; for (int j = 0; j < 14; j++) dir[k + j] = "libprogram.so"[j];
+    int n = 0, p[2], q[2], s; char b[256], *dir = prog(); OK(dir[0]);
     pipe(p); pipe(q); int pid = fork(); if (pid == 0) { dup2(p[0], 0); dup2(q[1], 1); close(p[0]); close(p[1]); close(q[0]); close(q[1]); char *av[] = { dir, "salin", 0 }; execve(dir, av, environ); _exit(127); }
     close(p[0]); close(q[1]); write(p[1], "halo", 4); close(p[1]); OK(all(q[0], b, sizeof b) == 4 && !memcmp(b, "i`mn", 4)); close(q[0]); OK(waitpid(pid, &s, 0) == pid && s == 0);
     pid = fork(); if (pid == 0) { char *av[] = { dir, "lagi", 0 }; execve(dir, av, environ); _exit(127); } OK(waitpid(pid, &s, 0) == pid && s == 5 << 8);
@@ -90,6 +93,10 @@ int Java_id_tinydroid_suite_Parts_terminal(void *env, void *cls) {
     OK(come(m, b, sizeof b, "$ ")); write(m, "echo $COLUMNS; [ -t 0 ] && echo ter''minal\r", 43); OK(come(m, b, sizeof b, "terminal")); OK(strstr(b, "\n80\r\n"));
     write(m, "sleep 50\r", 9); usleep(50000); write(m, "\x03", 1); OK(come(m, b, sizeof b, "^C")); write(m, "exit 9\r", 7); OK(waitpid(pid, &s, 0) == pid && s == 9 << 8);
     while (read(m, b, sizeof b) > 0) { } OK(*__errno() == 5); close(m);
+    // a program of the app in it, and one that this starts: a line, a key by itself, Ctrl-C, and the window gets another size
+    m = posix_openpt(2); ptsname_r(m, name, sizeof name); ioctl(m, 0x5414, &z); pid = fork(); if (pid == 0) { setsid(); k = open(name, 2); for (int i = 0; i < 3; i++) dup2(k, i); close(k); close(m); char *av[] = { prog(), "layar", "dua", 0 }; execve(av[0], av, environ); _exit(127); }
+    OK(come(m, b, sizeof b, "<1 25 80>\r\n")); write(m, "abc\x7f\r", 5); OK(come(m, b, sizeof b, "key?\r\n") && strstr(b, "[ab]")); write(m, "x", 1); OK(come(m, b, sizeof b, "<1 25 80>\r\n") && strstr(b, "(1 x)"));
+    write(m, "cd\r", 3); OK(come(m, b, sizeof b, "wait\r\n") && strstr(b, "[cd]")); write(m, "\x03", 1); OK(come(m, b, sizeof b, "wait\r\n") && strstr(b, "rang 2 80") && strstr(b, "own 3")); z.cols = 100; ioctl(m, 0x5414, &z); OK(come(m, b, sizeof b, "rang 28 100")); OK(waitpid(pid, &s, 0) == pid && s == 3 << 8); close(m);
     // the window closes, and the program in it hears so
     m = posix_openpt(2); ptsname_r(m, name, sizeof name); pid = fork(); if (pid == 0) { k = open(name, 2); for (int i = 0; i < 3; i++) dup2(k, i); close(k); close(m); execlp("cat", "cat", (char *)0); _exit(127); }
     write(m, "ya\r", 3); OK(come(m, b, sizeof b, "ya\r\nya")); close(m); OK(waitpid(pid, &s, 0) == pid && s == 1);

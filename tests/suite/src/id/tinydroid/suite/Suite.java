@@ -82,7 +82,7 @@ public class Suite extends Activity {
     }
     void all() {
         if (prop("debug.tes").equals("few")) World.few(this);
-        Read.all(this); Kunci.all(this); Galeri.all(this); Lain.all(this); Answers.all(this); World.all(this); Letters.all(this); Tabel.all(this); Jari.all(this); Kabar.all(this); Buku.all(this); Layanan.all(this); Rakit.all(this); Suara.all(this); Sistem.all(this); Crowd.all(this); Google.all(this); Parts.all(this); Asli.all(this); Simpan.all(this); Putar.all(this); Gambar.all(this); Pembaca.all(this); Rekening.all(this); Ponsel.all(this); Teks.all(this); Tahan.all(this); Kebal.all(this);
+        Read.all(this); Kunci.all(this); Galeri.all(this); Lain.all(this); Answers.all(this); World.all(this); Letters.all(this); Tabel.all(this); Jari.all(this); Kabar.all(this); Buku.all(this); Layanan.all(this); Pages.all(this); Rakit.all(this); Suara.all(this); Sistem.all(this); Crowd.all(this); Google.all(this); Parts.all(this); Asli.all(this); Simpan.all(this); Putar.all(this); Gambar.all(this); Pembaca.all(this); Rekening.all(this); Ponsel.all(this); Teks.all(this); Tahan.all(this); Kebal.all(this);
         test("keys", () -> {
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC"); g.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
             KeyPair a = g.generateKeyPair(), b = g.generateKeyPair();
@@ -143,6 +143,9 @@ public class Suite extends Activity {
             android.os.storage.StorageManager m = getSystemService(android.os.storage.StorageManager.class);
             eq(m.getStorageVolumes().size(), 1); android.os.storage.StorageVolume v = m.getPrimaryStorageVolume(); eq(v.isPrimary(), true); eq(v.getState(), "mounted"); eq(v.getDirectory(), r); eq(v.getMediaStoreVolumeName(), "external_primary");
             eq(m.getUuidForPath(getFilesDir()), android.os.storage.StorageManager.UUID_DEFAULT); eq(m.getAllocatableBytes(android.os.storage.StorageManager.UUID_DEFAULT) > 0, true);
+            eq(getApplicationInfo().storageUuid, android.os.storage.StorageManager.UUID_DEFAULT); eq(getPackageManager().getApplicationInfo("android", 0).storageUuid, android.os.storage.StorageManager.UUID_DEFAULT);
+            // what SELinux calls a file, as file managers show it
+            eq(new String(android.system.Os.getxattr(r.getPath(), "security.selinux"), "US-ASCII"), "u:object_r:fuse:s0\0"); try { android.system.Os.getxattr(r.getPath(), "user.none"); eq(1, 2); } catch (android.system.ErrnoException e) { eq(e.errno, android.system.OsConstants.ENODATA); eq(e.getMessage(), "getxattr failed: ENODATA (No data available)"); }
             // room that an app asks for before it writes, as those do that load big files
             File room = new File(getCacheDir(), "ruang"); try (RandomAccessFile w = new RandomAccessFile(room, "rw")) { w.write(7); m.allocateBytes(w.getFD(), 70000); eq(w.length(), 70000L); w.seek(0); eq(w.read(), 7); eq(w.read(), 0); android.system.Os.posix_fallocate(w.getFD(), 10, 20); eq(w.length(), 70000L);
                 try { android.system.Os.posix_fallocate(w.getFD(), 0, 0); eq(1, 2); } catch (android.system.ErrnoException e) { eq(e.errno, android.system.OsConstants.EINVAL); } } room.delete();
@@ -232,6 +235,28 @@ public class Suite extends Activity {
                 eq(s, "ENTRY_DELETE a;ENTRY_CREATE c;");
             }
             wipe(d);
+        });
+        test("all characters of a kind", () -> {
+            // whoever formats a number asks for two such sets first. They say the same as what is known of each character alone
+            for (String k : new String[]{"digit", "S", "L", "Cn"}) {
+                int m = android.icu.lang.UCharacter.getPropertyValueEnum(android.icu.lang.UProperty.GENERAL_CATEGORY_MASK, k), n = 0;
+                android.icu.text.UnicodeSet u = new android.icu.text.UnicodeSet("[:" + k + ":]"), not = new android.icu.text.UnicodeSet("[:^" + k + ":]").freeze();
+                for (int c = 0; c <= 0x10ffff; c++) { boolean is = (1 << android.icu.lang.UCharacter.getType(c) & m) != 0; if (is) n++; if (u.contains(c) != is) eq(k + " " + Integer.toHexString(c), is); }
+                eq(u.size(), n); eq(new android.icu.text.UnicodeSet(u).complement(), not); eq(u.add("ab").add(0x10ffff).contains(0x10ffff) && u.contains("ab"), true);
+            }
+            // between letters and a number there is a space, behind a sign there is none
+            android.icu.text.NumberFormat f = android.icu.text.NumberFormat.getCurrencyInstance(android.icu.util.ULocale.US); eq(f.format(5), "$5.00"); f.setCurrency(android.icu.util.Currency.getInstance("CHF")); eq(f.format(5), "CHF\u00a05.00");
+        });
+        test("databases sort words as a language does", () -> {
+            deleteDatabase("kata.db"); SQLiteDatabase d = openOrCreateDatabase("kata.db", 0, null); d.setLocale(Locale.US);
+            d.execSQL("CREATE TABLE k(w TEXT)"); d.execSQL("CREATE INDEX i ON k(w COLLATE LOCALIZED)");
+            for (String w : "ж 中 zebra Öl _x łódź β apfel ö 10 Äpfel ά 2 lodz Zoo å ol ё z".split(" ")) d.execSQL("INSERT INTO k VALUES(?)", new Object[] { w });
+            java.util.function.Function<String, String> by = c -> DatabaseUtils.stringForQuery(d, "SELECT group_concat(w, ' ') FROM (SELECT w FROM k ORDER BY w COLLATE " + c + ")", null);
+            eq(by.apply("UNICODE"), "_x 10 2 å apfel Äpfel lodz łódź ö ol Öl z zebra Zoo ά β ё ж 中"); eq(by.apply("LOCALIZED"), "_x 10 2 å apfel Äpfel łódź lodz ö Öl ol z zebra Zoo ά β ё ж 中");
+            // for one of the two accents and capitals make another word, for the other they do not: such words stay as they came
+            eq(DatabaseUtils.longForQuery(d, "SELECT ('Müller' = 'muller' COLLATE LOCALIZED) + 2 * ('Müller' = 'muller' COLLATE UNICODE) + 4 * (count(*) = 1) FROM k WHERE w = 'APFEL' COLLATE LOCALIZED AND w LIKE 'a%'", null), 5L);
+            d.setLocale(new Locale("sv", "SE")); eq(by.apply("LOCALIZED"), "_x 10 2 apfel łódź lodz ol z zebra Zoo å Äpfel ö Öl ά β ё ж 中");
+            d.close(); deleteDatabase("kata.db");
         });
         test("mmap", () -> {
             File f = new File(getCacheDir(), "m");
@@ -326,12 +351,25 @@ public class Suite extends Activity {
             int s = 0; for (Future<Integer> f : l) s += f.get(); eq(s, 19900); eq(n.get(), 200); eq(plain[0], 200); x.shutdown(); eq(x.awaitTermination(1, TimeUnit.SECONDS), true);
         });
         test("fair locks", () -> {
-            // whoever gives a lock back only to take it again at once must let others in
-            Object o = new Object(); ReentrantLock l = new ReentrantLock(); AtomicBoolean end = new AtomicBoolean(); int[] n = new int[2];
-            Thread a = new Thread(() -> { while (!end.get()) synchronized (o) { for (int i = 0; i < 20000; i++) n[0] += i; } }), b = new Thread(() -> { while (!end.get()) { l.lock(); try { for (int i = 0; i < 20000; i++) n[1] += i; } finally { l.unlock(); } } });
-            a.start(); b.start(); Thread.sleep(20);
-            long t = System.nanoTime(); for (int i = 0; i < 20; i++) { synchronized (o) { n[0]++; } l.lock(); n[1]++; l.unlock(); }
-            t = (System.nanoTime() - t) / 1000000; end.set(true); a.join(); b.join(); if (t > 1500) throw new AssertionError("waited " + t + " ms");
+            // whoever gives a lock back only to take it again at once must let others in, also if somebody else was woken a moment ago. How long that takes is up to the computer:
+            // what counts is how often the lock goes round past somebody who waits for it (some twenty times are the quarter of a millisecond that whoever wakes a thread goes on for)
+            for (boolean posts : new boolean[] { false, true }) {
+                Object o = new Object(); ReentrantLock l = new ReentrantLock(); Semaphore m = new Semaphore(1); AtomicBoolean end = new AtomicBoolean(); int[] n = new int[3], past = new int[3]; AtomicIntegerArray had = new AtomicIntegerArray(3);
+                android.os.HandlerThread q = new android.os.HandlerThread("posts"); q.start(); android.os.Handler h = new android.os.Handler(q.getLooper());
+                java.util.function.IntConsumer work = k -> { had.incrementAndGet(k); for (int i = 0; i < 20000; i++) n[k] += i; if (posts && !h.hasMessages(1)) h.sendEmptyMessage(1); };
+                // (they give up in the end, or this would never be over where nobody else gets in)
+                java.util.function.IntPredicate go = k -> !end.get() && had.get(k) < 200_000;
+                Thread[] t = { new Thread(() -> { while (go.test(0)) synchronized (o) { work.accept(0); } }), new Thread(() -> { while (go.test(1)) { l.lock(); try { work.accept(1); } finally { l.unlock(); } } }),
+                    new Thread(() -> { while (go.test(2)) { m.acquireUninterruptibly(); work.accept(2); m.release(); } }) };
+                for (Thread x : t) x.start();
+                Thread.sleep(20);
+                for (int i = 0; i < 60; i++) {
+                    int k = i % 3, was = had.get(k);
+                    if (k == 0) synchronized (o) { past[k] += had.get(k) - was; } else if (k == 1) { l.lock(); past[k] += had.get(k) - was; l.unlock(); } else { m.acquireUninterruptibly(); past[k] += had.get(k) - was; m.release(); }
+                }
+                end.set(true); for (Thread x : t) x.join(); q.quit();
+                for (int k = 0; k < 3; k++) if (past[k] > 2000) throw new AssertionError(new String[] { "a monitor", "a lock", "a semaphore" }[k] + (posts ? " of those who post" : "") + " went " + past[k] + " times past who waited for it");
+            }
         });
         test("video", () -> {
             // ten pictures of 64 x 48 to buffers; the sum is that of ffmpeg's pictures

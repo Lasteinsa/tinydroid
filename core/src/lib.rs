@@ -13,6 +13,7 @@ pub mod moves;
 pub mod casing;
 pub mod certs;
 pub mod class;
+pub mod collate;
 pub mod crypto;
 pub mod dex;
 #[cfg(target_arch = "x86_64")]
@@ -46,6 +47,7 @@ pub mod osconst;
 pub mod owners;
 pub mod pack;
 pub mod pty;
+pub mod realm;
 pub mod regex;
 pub mod regmap;
 pub mod robot;

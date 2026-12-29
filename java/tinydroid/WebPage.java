@@ -522,7 +522,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         if (u == null || u.isEmpty() || u.equals("about:blank") && !s.many) return;
         if (s.many && cc != null) {
             WebView.WebViewTransport t = v.new WebViewTransport();
-            Message m = Message.obtain(new Handler(Looper.getMainLooper(), x -> { WebView w = ((WebView.WebViewTransport) x.obj).getWebView(); if (w != null) w.loadUrl(u); return true; }), 0, t);
+            Message m = Message.obtain(new Handler(Boot.looper, x -> { WebView w = ((WebView.WebViewTransport) x.obj).getWebView(); if (w != null) w.loadUrl(u); return true; }), 0, t);
             if (cc.onCreateWindow(v, false, hand, m)) return;
         }
         if (foreign(u)) { ask(u, true, false, hand, null, "GET", null); return; }
@@ -655,10 +655,10 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
 
     // ---- to be seen ----
     private Bitmap shown; private final Paint soft = new Paint(Paint.FILTER_BITMAP_FLAG); private boolean casting; private int casts;
-    /** Pictures come as long as somebody looks. */
+    /** Pictures come as long as somebody looks, and no more than three before the first of them has been seen. What the browser leaves out for that comes later if nothing newer does (sendLastFrame, which browsers up to 152 do not know): otherwise a page may stay as it was a moment ago. */
     private void cast() {
         if (WebEngine.own) { place(); return; }
-        if (seen) { casting = true; int k = ++casts; firm("Page.startScreencast", o("format", "jpeg", "quality", 85, "maxWidth", Math.round(cw * ds) + 2, "maxHeight", Math.round(ch * ds) + 2), () -> casting && k == casts); }
+        if (seen) { casting = true; int k = ++casts; firm("Page.startScreencast", o("format", "jpeg", "quality", 85, "maxWidth", Math.round(cw * ds) + 2, "maxHeight", Math.round(ch * ds) + 2, "sendLastFrame", true), () -> casting && k == casts); }
         else if (casting) { casting = false; say("Page.stopScreencast", null, null); }
     }
     private void picture(JSONObject a) {
@@ -920,7 +920,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     public void setWebChromeClient(WebChromeClient x) { cc = x; }
     public WebChromeClient getWebChromeClient() { return cc; }
     public void setDownloadListener(DownloadListener x) { down = x; }
-    public Looper getWebViewLooper() { return Looper.getMainLooper(); }
+    public Looper getWebViewLooper() { return Boot.looper; }
     public void insertVisualStateCallback(long id, WebView.VisualStateCallback r) { WebEngine.main.post(() -> r.onComplete(id)); }
     public void documentHasImages(Message m) { evaluateJavaScript("document.images.length", r -> { m.arg1 = r.equals("0") || r.equals("null") ? 0 : 1; m.sendToTarget(); }); }
     public void clearCache(boolean files) { if (ready) { say("Network.clearBrowserCache", null, null); } }

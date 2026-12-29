@@ -1,5 +1,7 @@
 package id.tinydroid.suite;
 
+import dalvik.annotation.optimization.CriticalNative;
+
 /** Native code, if this suite was built with some. */
 class Asli {
     static native int sinyal(); static native int huruf(); static native int tulis(); static native int jaringan();
@@ -22,7 +24,11 @@ class Asli {
     static native int surat(int what);
     static native int susulan(int[] a, int[] b, int n);
     static native int susulanAkhir(int[] a);
-    static native int titip();
+    static native int titip(); static native int givenBack(long queue);
+    @CriticalNative static native long bare(int a, long b, float c, double d, int e, long f, int g, int h, int i, int j, long k);
+    @CriticalNative static native double third(double x);
+    static native int register(); static native boolean describe(Runnable r); static native int letters();
+    static native int itself(int[] large, int[] small);
     /** A part of an open file, or a whole one by its name, played by OpenSL ES: 0, or which step went wrong */
     static native int lagu(int fd, long off, long len, String path, int ms);
     static void all(Suite s) {
@@ -47,8 +53,8 @@ class Asli {
         s.test("files that are opened while signals come", () -> { s.getFilesDir(); Suite.eq(buka(), 4); });
         s.test("locks with priority inheritance", () -> { for (int k = 0; k < 2; k++) Suite.eq(warisan(), 7); });
         s.test("a futex with a second word", () -> { for (int k = 0; k < 3; k++) Suite.eq(pintu(), 4); });
-        s.test("local sockets with a path in native code", () -> Suite.eq(rumah(s.getFilesDir().getPath()), 10));
-        s.test("symbolic links in native code", () -> { new java.io.File(s.getFilesDir(), "tali").mkdirs(); for (int k = 0; k < 2; k++) Suite.eq(pautan(s.getFilesDir() + "/tali"), 9); });
+        s.test("local sockets with a path in native code", () -> Suite.eq(rumah(s.getFilesDir().getPath()), 13));
+        s.test("symbolic links in native code", () -> { new java.io.File(s.getFilesDir(), "tali").mkdirs(); for (int k = 0; k < 2; k++) Suite.eq(pautan(s.getFilesDir() + "/tali"), 11); });
         s.test("a pipe wakes somebody on another processor", () -> {
             surat(0); String late = ""; long t = System.nanoTime();
             // this thread is never at rest, so nobody looks around for others who might have something to do
@@ -86,7 +92,31 @@ class Asli {
             Suite.eq(java.util.Arrays.toString(a) + java.util.Arrays.toString(b), "[7, 102, 102, 103][1, 2, 3, 9]");
             int[] c = new int[2]; Suite.eq(susulanAkhir(c), 0); Suite.eq(java.util.Arrays.toString(c), "[1, 2]");
         });
+        s.test("native methods without environment and class", () -> {
+            Suite.eq(bare(1, 2, 3.5f, 4.25, 5, 6, 7, 8, 9, 10, 11), 1234567891011L);
+            Suite.eq(register(), 0); for (int k = 0; k < 2; k++) Suite.eq((long) third(27), 9L);
+        });
+        // the frame of a proxy stands in no file
+        s.test("a large array comes as itself", () -> { int[] a = new int[100000], b = new int[4]; for (int k = 0; k < 2; k++) { a[0] = 0; Suite.eq(itself(a, b), 4); Suite.eq(a[0] + a[99999] + b[0], 3); System.gc(); } });
+        s.test("letters beyond ASCII in the C library", () -> Suite.eq(Integer.toHexString(letters()), "1ffff"));
+        s.test("native code describes what came out of a proxy", () -> Suite.eq(describe((Runnable) java.lang.reflect.Proxy.newProxyInstance(Asli.class.getClassLoader(), new Class<?>[] { Runnable.class }, (p, m, a) -> { throw new IllegalStateException("this one is described"); })), true));
         s.test("a library that needs only libandroid", () -> { System.loadLibrary("titip"); Suite.eq(titip(), 7); });
+        s.test("an event that native code reads after it has given it back", () -> {
+            System.loadLibrary("titip");
+            java.util.concurrent.LinkedBlockingQueue<Object> got = new java.util.concurrent.LinkedBlockingQueue<>();
+            android.os.HandlerThread h = new android.os.HandlerThread("queue"); h.start();
+            new android.os.Handler(h.getLooper()).post(() -> {
+                try {
+                    Class<?> k = android.view.InputQueue.class, f = Class.forName("android.view.InputQueue$FinishedInputEventCallback");
+                    Object q = k.getConstructor().newInstance(), back = java.lang.reflect.Proxy.newProxyInstance(f.getClassLoader(), new Class<?>[] { f }, (p, m, a) -> { got.add(a[0] + " " + a[1]); return null; });
+                    java.lang.reflect.Method send = k.getMethod("sendInputEvent", android.view.InputEvent.class, Object.class, boolean.class, f);
+                    send.invoke(q, new android.view.KeyEvent(0, 29), "first", true, back); send.invoke(q, new android.view.KeyEvent(0, 30), "second", false, back);
+                    got.add(givenBack((long) k.getMethod("getNativePtr").invoke(q)));
+                } catch (Throwable e) { got.add(e); }
+            });
+            for (Object want : new Object[] { 129130, "first false", "second true" }) Suite.eq(got.poll(5, java.util.concurrent.TimeUnit.SECONDS), want);
+            h.quitSafely();
+        });
         s.test("programs of an app", () -> {
             String prog = s.getApplicationInfo().nativeLibraryDir + "/libprogram.so"; java.io.File here = s.getFilesDir();
             ProcessBuilder b = new ProcessBuilder(prog, "satu dua", "", "\u00e9").directory(here); b.environment().put("NAMA", "uji=1"); Process p = b.start();
@@ -110,13 +140,47 @@ class Asli {
             java.io.File f = new java.io.File(s.getFilesDir(), "naskah"); try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(("#!" + d + "/libprogram.so satu\nexit 3\n").getBytes()); }
             Process q = new ProcessBuilder(f.getPath(), "dua").start(); Suite.eq(new java.io.BufferedReader(new java.io.InputStreamReader(q.getInputStream())).readLine().startsWith("4[satu][" + f.getPath() + "][dua]"), true); Suite.eq(q.waitFor(), 42); f.delete();
         });
+        s.test("programs that are their own child", () -> {
+            Process p = new ProcessBuilder(s.getApplicationInfo().nativeLibraryDir + "/libprogram.so", "belah").directory(s.getFilesDir()).start(); byte[] b = new byte[300]; int n = 0, k; while ((k = p.getInputStream().read(b, n, 300 - n)) > 0) n += k;
+            Suite.eq(p.waitFor(), 42); Suite.eq(new String(b, 0, n).startsWith("2[x] " + s.getFilesDir()), true);
+        });
+        s.test("a child that stays when its program has ended", () -> {
+            java.io.File d = s.getFilesDir(), go = new java.io.File(d, "jalan"), f = new java.io.File(d, "tinggal"); go.delete(); f.delete();
+            Suite.eq(new ProcessBuilder(s.getApplicationInfo().nativeLibraryDir + "/libprogram.so", "tinggal").directory(d).start().waitFor(), 4); Suite.eq(f.exists(), false); go.createNewFile();
+            for (int i = 0; i < 500 && f.length() < 2; i++) Thread.sleep(10); Suite.eq(f.length(), 2L); go.delete(); f.delete();
+        });
         s.test("programs of an app, and nobody listens", () -> {
             String prog = s.getApplicationInfo().nativeLibraryDir + "/libprogram.so";
             // the app does not want to know what goes wrong
             Process p = new ProcessBuilder(prog, "ribut").start(); p.getErrorStream().close(); Suite.eq(new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream())).readLine(), "sudah"); Suite.eq(p.waitFor(java.util.concurrent.TimeUnit.SECONDS.toMillis(5), java.util.concurrent.TimeUnit.MILLISECONDS), true); Suite.eq(p.exitValue(), 7);
+            // what it says and what it complains about in one: they stay in their order
+            for (String[] a : new String[][] { { prog, "ribut" }, { "sh", "-c", prog + " ribut 2>&1" } }) { byte[] b = Suite.all(new ProcessBuilder(a).redirectErrorStream(a[0] == prog).start().getInputStream()); Suite.eq(b.length, 400005); Suite.eq(new String(b, 400000, 5), "sudah"); }
             // a program that does not read: whoever writes to it has to wait, and what he has does not pile up
             Process q = new ProcessBuilder(prog, "tidur").start(); long[] n = { 0 }; Thread w = new Thread(() -> { byte[] b = new byte[16384]; try { java.io.OutputStream o = q.getOutputStream(); while (n[0] < 64 << 20) { o.write(b); o.flush(); n[0] += b.length; } } catch (java.io.IOException e) { } }); w.start();
             Suite.eq(q.getInputStream().read(), (int) 'x'); long was = -1; for (int i = 0; i < 100 && was != n[0]; i++) { was = n[0]; Thread.sleep(200); } q.destroy(); w.join(5000); Suite.eq(w.isAlive(), false); Suite.eq(was < 4 << 20 ? "" : was + " bytes", "");
+        });
+        s.test("servers that are programs, and programs that talk to servers", () -> {
+            String prog = s.getApplicationInfo().nativeLibraryDir + "/libprogram.so"; java.io.File here = s.getFilesDir(); int port; try (java.net.ServerSocket l = new java.net.ServerSocket(0)) { port = l.getLocalPort(); }
+            Process p = new ProcessBuilder(prog, "layan", "" + port).directory(here).start(); Suite.eq(p.getInputStream().read(), (int) 'x'); byte[] d = new byte[300000]; new java.util.Random(6).nextBytes(d);
+            for (String at : new String[] { "127.0.0.1", "::1" }) try (java.net.Socket c = new java.net.Socket(java.net.InetAddress.getByName(at), port)) {
+                Thread w = new Thread(() -> { try { c.getOutputStream().write(d); c.shutdownOutput(); } catch (java.io.IOException e) { } }); w.start();
+                byte[] g = Suite.all(c.getInputStream()); int bad = 0; for (int k = 0; k < g.length; k++) if (g[k] != (d[k] ^ (at.equals("::1") ? 2 : 1))) bad++; Suite.eq(g.length + " " + bad, "300000 0");
+            }
+            // the port is taken, though not by the app; and another program finds it, too
+            try { new java.net.ServerSocket(port); Suite.eq(1, 2); } catch (java.net.BindException e) { }
+            Process q = new ProcessBuilder(prog, "hubung", "" + port, "abc").start(); Suite.eq(new String(Suite.all(q.getInputStream())), "c`a"); Suite.eq(q.waitFor(), 0);
+            // a program talks to a server of the app
+            try (java.net.ServerSocket l = new java.net.ServerSocket(0)) {
+                Process r = new ProcessBuilder(prog, "hubung", "" + l.getLocalPort(), "halo").start();
+                try (java.net.Socket c = l.accept()) { Suite.eq(c.getInetAddress().isLoopbackAddress(), true); Suite.eq(new String(Suite.all(c.getInputStream())), "halo"); c.getOutputStream().write("ya".getBytes()); }
+                Suite.eq(new String(Suite.all(r.getInputStream())), "ya"); Suite.eq(r.waitFor(), 0);
+            }
+            // the local socket of the first one, which says something and ends at once: that arrives, and then the port is free
+            try (android.net.LocalSocket c = new android.net.LocalSocket()) {
+                c.connect(new android.net.LocalSocketAddress(new java.io.File(here, "layan.sock").getPath(), android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+                c.getOutputStream().write(new byte[50000]); c.shutdownOutput(); Suite.eq(Suite.all(c.getInputStream()).length, 50000);
+            }
+            Suite.eq(p.waitFor(), 5); try { new java.net.Socket("127.0.0.1", port); Suite.eq(1, 2); } catch (java.net.ConnectException e) { } new java.net.ServerSocket(port).close();
         });
         s.test("native hooks", () -> { for (int k = 0; k < 2; k++) Suite.eq(jebakan(), 12); });
         s.test("addresses where nothing is", () -> {

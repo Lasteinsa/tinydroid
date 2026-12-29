@@ -56,7 +56,7 @@ fn accept(vm: &mut Vm, server: Ref, new: Ref, who: Ref) -> NRes {
         Ok(Some(n)) => {
             let k = vm.heap.class_of(new);
             vm.heap.w32(new, vm.field_off(k, "descriptor"), n as u32);
-            let (ip, port) = vm.ext.files.tcp_end(n, true).unwrap_or(([127, 0, 0, 1], 0));
+            let (ip, port) = vm.ext.files.tcp_end(n, true).unwrap_or((crate::vfs::SELF.into(), 0));
             let o = vm.heap.new_obj(c);
             let ip = inet(vm, None, &ip);
             let m = vm.method(c, "<init>", "(Ljava/net/InetAddress;I)V");
@@ -95,7 +95,7 @@ pub fn register(n: &mut Nats) {
     n.n("symlink0", |vm, a| { let r = vm.ext.files.fs.symlink(&cstr(a.j(0)), &cstr(a.j(2))); ux!(vm, r); Ok(0) });
     for k in ["link0", "mknod0"] { n.n(k, |vm, _| fail(vm, 1)); }
     for k in ["chown0", "lchown0", "fchown", "futimes", "fclose"] { n.n(k, |_, _| Ok(0)); }
-    n.n("opendir0", |vm, a| { let r = vm.ext.files.list(&cstr(a.j(0))); let mut v = ux!(vm, r); v.reverse(); Ok(crate::handle(v)) });
+    n.n("opendir0", |vm, a| { let r = crate::a64::proc::list(vm, &cstr(a.j(0))); let mut v = ux!(vm, r); v.reverse(); Ok(crate::handle(v)) });
     n.n("readdir", |vm, a| { let v = unsafe { &mut *(a.j(0) as usize as *mut Vec<String>) }; Ok(match v.pop() { Some(s) => vm.arr_bytes(s.as_bytes()) as u64, None => 0 }) });
     n.n("closedir", |_, a| { unsafe { drop(Box::from_raw(a.j(0) as usize as *mut Vec<String>)); } Ok(0) });
     for k in ["getpwuid", "getgrgid"] { n.n(k, |vm, _| Ok(vm.arr_bytes(b"u0_a85") as u64)); }

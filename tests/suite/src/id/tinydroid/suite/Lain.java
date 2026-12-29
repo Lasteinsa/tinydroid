@@ -147,7 +147,7 @@ class Lain {
             try { f.of(n, "set").invoke(null, 5); eq(1, 2); } catch (NullPointerException x) { }
         });
         s.test("exec", () -> {
-            eq(run("getprop", "ro.build.version.sdk")[1], "30\n"); eq(run("/system/bin/sh", "-c", "echo a b; echo c >&2; exit 3"), null, "3", "a b\n", "c\n");
+            eq(run("getprop", "ro.build.version.sdk")[1], "30\n"); eq(run("/system/bin/sh", "-c", "echo a b; echo c >&2; exit 3"), null, "3", "a b\n", "c\n"); eq(run("/system/bin/sh", "-c", "echo a > /dev/stderr; echo b > /dev/stdout"), null, "0", "b\n", "a\n");
             for (String[] c : new String[][] { { "su" }, { "/system/xbin/su", "-c", "id" }, { "tidak-ada" }, { "/system/bin/tidak-ada" } }) try { run(c); eq(1, 2); } catch (IOException e) { eq(e.getMessage().contains("error=2, No such file or directory"), true); }
             eq(run("which", "su"), null, "1", "", ""); eq(run("id", "-u")[1], android.os.Process.myUid() + "\n");
             // both ways at once, more than a pipe holds
@@ -215,7 +215,7 @@ class Lain {
         });
         s.test("addresses", () -> {
             InetAddress a = InetAddress.getByName("2001:db8::1:0:5"); eq(a.getHostAddress(), "2001:db8::1:0:5"); eq(a.toString(), "/2001:db8::1:0:5"); eq(a.getHostName(), "2001:db8::1:0:5"); eq(new InetSocketAddress(a, 80).toString(), "2001:db8::1:0:5/2001:db8::1:0:5:80"); eq(Inet6Address.getByAddress(null, new byte[] { (byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 1).getHostAddress(), "fe80::1%lo");
-            eq(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }).getHostName(), "localhost"); eq(InetAddress.getByAddress(new byte[] { 10, 9, 8, 7 }).getHostName(), "10.9.8.7"); eq(InetAddress.getByName("::1").getCanonicalHostName(), "ip6-localhost");
+            eq(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }).getHostName(), "localhost"); eq(InetAddress.getByAddress(new byte[] { 10, 0, 2, 99 }).getHostName(), "10.0.2.99"); eq(InetAddress.getByName("::1").getCanonicalHostName(), "ip6-localhost");
             try { InetAddress.getByName("tidak-ada.invalid"); eq(1, 2); } catch (UnknownHostException e) { eq(e.getMessage(), "Unable to resolve host \"tidak-ada.invalid\": No address associated with hostname"); }
         });
         s.test("network interfaces", () -> {

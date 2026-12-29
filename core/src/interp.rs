@@ -282,6 +282,7 @@ fn on_trap2(vm: &mut Vm, t: &mut Thread, x: Trap, inherit: u32) {
         Trap::Init(c, m) => push_clinit(vm, t, c, m),
         Trap::Block(w) => t.wait = w,
         Trap::Yield => { t.wait = Wait::Sleep; t.wake_at = 0; }
+        Trap::Exit(_) if t.realm != 0 => { t.wait = Wait::Never; crate::realm::end(vm, t.realm) }
         Trap::Exit(c) => vm.exit_code = Some(c),
     }
 }

@@ -41,6 +41,7 @@
         <activity android:name=".Ulang$Sisa" android:exported="true" />
         <activity android:name=".Ulang$Bawah" android:exported="true" />
         <activity android:name=".Ulang$Gagal" android:exported="true" />
+        <activity android:name=".Ulang$Pamit" android:exported="true" />
         <activity android:name=".Ulang$Atas" android:theme="@android:style/Theme.Translucent" />
         <activity android:name=".Ulang$Jawab" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="id.tinydroid.suite" /></intent-filter></activity>
         <activity android:name=".Ulang$Feniks" android:process=":feniks" />
@@ -52,6 +53,9 @@
         <receiver android:name=".Parts$Widget"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" /></receiver>
         <service android:name=".Parts$Tunnel" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false"><intent-filter><action android:name="android.net.VpnService" /></intent-filter></service>
         <service android:name=".Layanan" android:process=":lain" />
+        <service android:name=".Pages$One" android:process=":page1" />
+        <service android:name=".Pages$Two" android:process=":page2" />
+        <service android:name=".Pages$Alone" android:process=":alone" />
         <service android:name=".Crowd$Work" />
         <activity android:name=".Crowd$Page" />
         <service android:name=".Rekening$Penjaga" android:exported="false"><intent-filter><action android:name="android.accounts.AccountAuthenticator" /></intent-filter><meta-data android:name="android.accounts.AccountAuthenticator" android:resource="@xml/rekening" /></service>

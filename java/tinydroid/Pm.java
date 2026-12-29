@@ -13,6 +13,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 
 import static tinydroid.Sys.tr;
@@ -30,6 +31,8 @@ public abstract class Pm extends IPackageManager.Stub {
     PackageParser.Package app;
     long installed;
 
+    /** The storage that all apps lie on, as every phone calls its own (StorageManager.UUID_DEFAULT). Some send it on as a text, and break off if there is none. */
+    private static final java.util.UUID STORAGE = new java.util.UUID(0x412176649172527aL, 0xb3d5edabb50a7d69L);
     static final String[] FEATURES = { "android.hardware.touchscreen", "android.hardware.touchscreen.multitouch", "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch", "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.wifi", "android.hardware.ram.low", "android.hardware.audio.output", "android.software.input_methods", "android.software.print" };
 
     PackageParser.Package install(String path) throws Exception {
@@ -77,7 +80,7 @@ public abstract class Pm extends IPackageManager.Stub {
             p.usesLibraryFiles = new String[] { HTTP_JAR };
             p.usesLibraryInfos = new ArrayList<>(java.util.Arrays.asList(new SharedLibraryInfo(HTTP_JAR, null, null, HTTP, SharedLibraryInfo.VERSION_UNDEFINED, SharedLibraryInfo.TYPE_BUILTIN, new VersionedPackage("android", 0L), null, null)));
         }
-        a.seInfo = "default";
+        a.seInfo = "default"; a.storageUuid = STORAGE;
         a.initForUser(0);
         for (String s : new String[] { "", "/files", "/cache", "/code_cache", "/databases", "/shared_prefs" }) { new File(data + s).mkdirs(); }
         new File(a.deviceProtectedDataDir).mkdirs();
@@ -134,7 +137,7 @@ public abstract class Pm extends IPackageManager.Stub {
     static void place(ApplicationInfo a, String file) {
         a.sourceDir = a.publicSourceDir = file;
         a.nativeLibraryRootDir = file.startsWith("/system/") ? "/system/lib/" + a.packageName : "/data/app-lib/" + a.packageName; a.nativeLibraryDir = a.nativeLibraryRootDir;
-        a.primaryCpuAbi = "arm64-v8a"; a.seInfo = "default";
+        a.primaryCpuAbi = "arm64-v8a"; a.seInfo = "default"; a.storageUuid = STORAGE;
         a.initForUser(0);
     }
     PackageParser.Package pkg(String n) {
@@ -330,6 +333,34 @@ public abstract class Pm extends IPackageManager.Stub {
         for (PackageParser.Service x : app.services) if (x.info.name.equals(cls)) return !main(x.info.processName);
         for (PackageParser.Activity x : app.receivers) if (x.info.name.equals(cls)) return !main(x.info.processName);
         return false;
+    }
+    /**
+     * Does this service need a process of its own? Those of which an app wants several at once do, each in one, as a browser does for its pages: they cannot share what there is
+     * once in a process. The code of such an app also looks which of its processes it is in, so its other services have the ones that they ask for, too. In any other app they work in
+     * the one that there is, and take less memory there.
+     */
+    boolean apart(ServiceInfo s) {
+        String p = s.processName;
+        if (main(p) || !s.packageName.equals(app.packageName)) return false;
+        // what is not a service may be talked to as if it were in this one
+        for (PackageParser.Activity x : app.activities) if (p.equals(x.info.processName)) return false;
+        for (PackageParser.Activity x : app.receivers) if (p.equals(x.info.processName)) return false;
+        for (PackageParser.Provider x : app.providers) if (p.equals(x.info.processName)) return false;
+        return several();
+    }
+    private Boolean several;
+    /** Does the app want several services of a kind, each in a process of its own? */
+    private boolean several() {
+        if (several != null) return several;
+        HashMap<Class<?>, String> in = new HashMap<>();
+        for (PackageParser.Service x : app.services) if (!main(x.info.processName)) for (Class<?> k : kinds(x.info.name)) { String q = in.putIfAbsent(k, x.info.processName); if (q != null && !q.equals(x.info.processName)) return several = true; }
+        return several = false;
+    }
+    /** What a service of the app is, apart from being one */
+    private static java.util.List<Class<?>> kinds(String name) {
+        ArrayList<Class<?>> l = new ArrayList<>();
+        try { for (Class<?> k = Class.forName(name, false, Realm.classes()).getSuperclass(); k.getClassLoader() != Object.class.getClassLoader(); k = k.getSuperclass()) l.add(k); } catch (ClassNotFoundException | LinkageError e) { }
+        return l;
     }
     static boolean main(String proc) { return proc == null || proc.equals(get().app.applicationInfo.processName); }
 

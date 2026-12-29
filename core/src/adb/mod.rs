@@ -9,10 +9,12 @@
 pub mod cmds;
 pub mod droid;
 pub mod exec;
+pub mod kin;
 pub mod log;
 pub mod sh;
 pub mod sync;
 use crate::machine::Machine;
+use crate::vfs::SELF;
 use crate::vm::Vm;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -30,7 +32,7 @@ pub const HELP: &str = "bantuan";
 #[derive(Default)]
 pub struct Side { pub log: log::Ring, pub said: Vec<(u32, i32, String, String)>, /* what apps have started */ pub jobs: Vec<exec::Proc> }
 
-pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, next: Cell<u32>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize> }
+pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, next: Cell<u32>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>> }
 #[derive(Clone)]
 pub struct Cx(Rc<Shared>);
 #[allow(clippy::mut_from_ref)]
@@ -90,6 +92,7 @@ impl Cx {
         let g = vm.global(r);
         vm.ext.fw.loopers[l as usize].cbs.push_back(crate::fw::os::Cb::Call(g, "Ltinydroid/Adb;", "run(Ljava/lang/String;)V", vec![]));
         crate::fw::os::wake_looper(vm, l);
+        self.moved();
         if !self.0.loose.get() { return self.said(id).await; }
         // the main thread may be the one that waits for the end of this
         let end = self.vm().host.now() + 5_000_000_000;
@@ -163,7 +166,7 @@ pub struct Conn { cx: Cx, pub out: Vec<u8>, head: Vec<u8>, left: usize, cmd: (u3
 
 impl Conn {
     pub fn new() -> Conn {
-        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), next: Cell::new(0), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0) };
+        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), pid: Default::default(), mask: Default::default(), next: Cell::new(0), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0), tty: Default::default(), group: Cell::new(4321), sig: Default::default(), busy: Default::default(), real: Default::default(), hits: Default::default(), sent: Default::default(), more: Default::default() };
         Conn { cx: Cx(Rc::new(s)), out: vec![], head: vec![], left: 0, cmd: (0, 0, 0), body: vec![], up: false, ver: VERSION, max: 4096, streams: vec![], last: 0, later: vec![], rev: vec![], dead: false }
     }
     /// A connection that another process has made. `s` comes from `state`.
@@ -365,7 +368,7 @@ impl Console {
     }
     fn run_(&mut self, m: &mut Machine) -> (u64, Vec<u8>, bool) {
         let mut w = Context::from_waker(Waker::noop());
-        let mut out = vec![];
+        let (mut out, mut any) = (vec![], false);
         for _ in 0..16 {
             self.cx.0.moved.set(false);
             self.cx.0.wake.set(u64::MAX);
@@ -373,10 +376,11 @@ impl Console {
             if let Some(j) = &mut self.job { if j.as_mut().poll(&mut w).is_ready() { self.job = None; out.extend(self.tx.q.borrow_mut().drain(..)); return (u64::MAX, out, true); } }
             out.extend(self.tx.q.borrow_mut().drain(..));
             for fd in self.cx.0.shut.take() { let _ = m.vm.ext.files.close(fd); }
+            any |= self.cx.0.moved.get();
             if !self.cx.0.moved.get() || out.len() > 64 << 10 { break; }
         }
         let at = self.cx.0.wake.get();
-        (if self.cx.0.moved.get() { 0 } else if at == u64::MAX { at } else { at.saturating_sub(m.vm.host.now()) }, out, false)
+        (if any { 0 } else if at == u64::MAX { at } else { at.saturating_sub(m.vm.host.now()) }, out, false)
     }
 }
 impl Default for Console { fn default() -> Console { Console::new() } }
@@ -420,7 +424,7 @@ fn door(cx: &Cx, name: &[u8], rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
     let f = &mut cx.vm().ext.files;
     let fd = match name.strip_prefix(b"tcp:") {
         // a server of the app (adb forward tcp:N tcp:M)
-        Some(p) => { let p: u16 = std::str::from_utf8(p).ok()?.parse().ok()?; let kind = f.dial(&([127, 0, 0, 1], 1), &([127, 0, 0, 1], p))?; f.add(crate::vfs::OpenFile { kind, pos: 0, flags: 2, path: String::new() }) }
+        Some(p) => { let p: u16 = std::str::from_utf8(p).ok()?.parse().ok()?; let kind = f.dial(&(SELF, 1), &(SELF, p))?; f.add(crate::vfs::OpenFile { kind, pos: 0, flags: 2, path: String::new() }) }
         None => f.unix(2),
     };
     let s = File { cx: cx.clone(), fd };
@@ -431,7 +435,7 @@ fn door(cx: &Cx, name: &[u8], rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
 /// Listen in the device for `adb reverse`: the descriptor, and the port
 fn listen(m: &mut Machine, at: &str) -> Result<(i32, u16), i32> {
     let f = &mut m.vm.ext.files;
-    if let Some(p) = at.strip_prefix("tcp:") { return f.tcp_serve(p.parse().map_err(|_| 22)?); }
+    if let Some(p) = at.strip_prefix("tcp:") { return f.tcp_serve((SELF, p.parse().map_err(|_| 22)?)); }
     let name = if let Some(n) = at.strip_prefix("localabstract:") { [&[0], n.as_bytes()].concat() } else { at.strip_prefix("localfilesystem:").ok_or(22)?.into() };
     let fd = f.unix(2);
     if let Err(e) = f.unix_bind(fd, &name) { let _ = f.close(fd); return Err(e); }

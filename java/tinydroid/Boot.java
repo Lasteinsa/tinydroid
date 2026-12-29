@@ -13,6 +13,8 @@ import static tinydroid.Sys.tr;
 /** Takes the place of init, zygote and system_server. */
 public final class Boot {
     static ActivityThread thread;
+    /** The main thread of the app. Whoever calls a service of the system may belong to another process (Realm), for which Looper.getMainLooper answers. */
+    static Looper looper;
     /** The APK that runs, and what it was asked to do. */
     static String file, intent = "";
 
@@ -24,6 +26,7 @@ public final class Boot {
         // which endings belong to which types: the table is made when somebody asks
         libcore.content.type.MimeMap.setDefaultSupplier(android.content.type.DefaultMimeMapFactory::create);
         Looper.prepareMainLooper();
+        looper = Looper.getMainLooper();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             // as on a phone, the app ends even if nobody can say why: there may be no memory left for that, or an exception cannot be printed
             try {
@@ -60,20 +63,25 @@ public final class Boot {
         Setelan.begin();
         Am.get();
         Wm.get().bars();
+        attach(0);
+        Sync.begin();
+        Looper.loop();
+    }
+    /** What ActivityThread.main does. `n`: in which process, 0 for the app itself (Realm) */
+    static void attach(int n) throws Exception {
         java.lang.reflect.Constructor<ActivityThread> k = ActivityThread.class.getDeclaredConstructor();
         k.setAccessible(true);
-        thread = k.newInstance();
+        ActivityThread t = k.newInstance();
+        if (n == 0) thread = t;
         java.lang.reflect.Method m = ActivityThread.class.getDeclaredMethod("attach", boolean.class, long.class);
         m.setAccessible(true);
-        m.invoke(thread, false, 0L);
-        // what ActivityThread.main would do now: others post to the main thread through this
+        m.invoke(t, false, (long) n);
+        // others post to the main thread through this
         java.lang.reflect.Method g = ActivityThread.class.getDeclaredMethod("getHandler");
         g.setAccessible(true);
         java.lang.reflect.Field f = ActivityThread.class.getDeclaredField("sMainThreadHandler");
         f.setAccessible(true);
-        f.set(null, g.invoke(thread));
-        Sync.begin();
-        Looper.loop();
+        f.set(null, g.invoke(t));
     }
 
     /** Pages and services of other packages (ours, "android") run in the process of the app. Their Application is made here, before LoadedApk.makeApplication would do it: that also takes

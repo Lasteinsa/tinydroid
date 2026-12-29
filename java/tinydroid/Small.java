@@ -56,7 +56,7 @@ final class Small {
     /** It never gets too warm here. */
     public abstract static class Heat extends IThermalService.Stub {
         /** Whoever registers has a lock in his hand, so the app hears it a moment later. */
-        public boolean registerThermalStatusListener(IThermalStatusListener l) { new Handler(Looper.getMainLooper()).post(() -> { try { l.onStatusChange(PowerManager.THERMAL_STATUS_NONE); } catch (RemoteException e) { } }); return true; }
+        public boolean registerThermalStatusListener(IThermalStatusListener l) { new Handler(Boot.looper).post(() -> { try { l.onStatusChange(PowerManager.THERMAL_STATUS_NONE); } catch (RemoteException e) { } }); return true; }
         public boolean unregisterThermalStatusListener(IThermalStatusListener l) { return true; }
         public boolean registerThermalEventListener(IThermalEventListener l) { return true; }
         public boolean registerThermalEventListenerWithType(IThermalEventListener l, int type) { return true; }

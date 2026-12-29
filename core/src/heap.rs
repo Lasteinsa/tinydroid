@@ -281,6 +281,8 @@ impl Heap {
     // ---- raw access ----
     #[inline(always)]
     pub fn ptr(&self, r: Ref) -> *mut u8 { (self.base + r as usize) as *mut u8 }
+    /// Does this object stay where it is for as long as it lives?
+    pub fn fixed(&self, r: Ref) -> bool { let g = &self.regions[(r >> RSHIFT) as usize]; g.kind == R_LARGE || g.pinned }
     #[inline(always)]
     pub fn hdr(&self, r: Ref) -> u32 { unsafe { *(self.ptr(r) as *const u32) } }
     #[inline(always)]

@@ -76,7 +76,7 @@ public abstract class Jobs extends IJobScheduler.Stub {
 
     private void load() {
         l = new ArrayList<>();
-        h = new Handler(Looper.getMainLooper());
+        h = new Handler(Boot.looper);
         String pkg = Pm.get().app.packageName;
         File f = new File(DIR, pkg);
         if (!f.exists()) return;

@@ -193,7 +193,7 @@ that begin with java, host, lang, apps or tools are complete.
 
   ICU 66.1: gfx/breaks.rs (rules for boundaries), gfx/words.rs (the way through a text without
     spaces), casing.rs, natives/dates.rs and natives/world.rs (rules of languages), uchar.rs,
-    regex.rs (sets and names of properties), natives/bundle.rs and natives/names.rs (reading of
+    regex.rs (sets and names of properties), collate.rs (weights of letters), natives/bundle.rs and natives/names.rs (reading of
     ICU's data, list of languages), natives/charset.rs and natives/charset.bin (names of character
     sets)
       Copyright (c) 1991-2020 Unicode, Inc. All rights reserved.

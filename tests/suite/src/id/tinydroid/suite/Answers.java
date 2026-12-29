@@ -48,7 +48,8 @@ class Answers {
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
             java.io.File f = new java.io.File(getFilesDir(), "note");
-            try { Log.i("Forgets", "forgets: " + (f.createNewFile() ? "new" : "old") + " " + getSystemService(ActivityManager.class).clearApplicationUserData() + " " + f.exists()); } catch (java.io.IOException e) { Log.i("Forgets", "forgets: " + e); }
+            // (the system ends whoever asks for this, so what there is to say comes first)
+            try { Log.i("Forgets", "forgets: " + (f.createNewFile() ? "new" : "old")); if (!getSystemService(ActivityManager.class).clearApplicationUserData() || f.exists()) Log.i("Forgets", "forgets: not a thing"); } catch (java.io.IOException e) { Log.i("Forgets", "forgets: " + e); }
         }
     }
 

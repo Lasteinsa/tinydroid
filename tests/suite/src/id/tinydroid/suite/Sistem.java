@@ -52,7 +52,7 @@ class Sistem {
             java.util.List<android.content.pm.ResolveInfo> l = s.getPackageManager().queryIntentActivities(web, android.content.pm.PackageManager.GET_RESOLVED_FILTER | android.content.pm.PackageManager.MATCH_ALL); eq(l.size(), 1);
             eq(l.get(0).filter.hasAction("android.intent.action.VIEW") && l.get(0).filter.hasCategory("android.intent.category.BROWSABLE") && l.get(0).filter.hasDataScheme("https") && l.get(0).filter.hasDataScheme("http") && l.get(0).filter.countDataAuthorities() == 0, true);
             eq(s.getPackageManager().getPackageInfo(l.get(0).activityInfo.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures.length, 1);
-            eq(p.activities[0].name, Suite.class.getName()); eq(p.activities.length, 27); eq(Arrays.asList(p.requestedPermissions).contains("android.permission.INTERNET"), true);
+            eq(p.activities[0].name, Suite.class.getName()); eq(p.activities.length, 28); eq(Arrays.asList(p.requestedPermissions).contains("android.permission.INTERNET"), true);
         });
         s.test("names of resources, and the number of the device", () -> {
             android.content.res.Resources r = s.getResources(); String p = s.getPackageName(); int k = R.drawable.tanda;
@@ -118,6 +118,10 @@ class Sistem {
             long at = Long.parseLong(f[27]); boolean in = false;
             for (String l : read("/proc/self/maps").split("\n")) { String[] r = l.split(" ")[0].split("-"); if (Long.parseLong(r[0], 16) <= at && at < Long.parseLong(r[1], 16)) in = true; }
             eq(in ? "" : f[27] + read("/proc/self/maps"), "");
+            // the folders, too: how many processors there are is often counted there
+            eq(new File("/sys/devices/system/cpu").listFiles((d, n) -> n.matches("cpu[0-9]+")).length, Runtime.getRuntime().availableProcessors()); eq(new File("/proc").isDirectory() && Arrays.asList(new File("/proc").list()).contains(f[0]), true); eq(new File("/proc/self/fd").list().length > 2, true);
+            eq(new File("/proc/self/task").listFiles().length > 3, true); eq(new File("/system/bin/sh").canExecute() && new File("/system/bin/ls").isFile(), true); for (String n : new String[] { "/system/bin/su", "/dev/tidak-ada", "/proc/tidak-ada", "/sys/devices/system/cpu/cpu99" }) eq(new File(n).exists(), false);
+            try (java.nio.file.DirectoryStream<java.nio.file.Path> l = Files.newDirectoryStream(Paths.get("/proc/self"))) { int n = 0; for (java.nio.file.Path p : l) n++; eq(n > 8, true); }
         });
         s.test("where the app lies", () -> {
             String f = s.getPackageCodePath(); eq(f, "/data/app/id.tinydroid.suite-1/base.apk"); eq(s.getApplicationInfo().nativeLibraryDir, "/data/app/id.tinydroid.suite-1/lib/arm64"); File d = new File(f).getParentFile();
@@ -219,6 +223,7 @@ class Sistem {
             eq(new File("/proc/self/fd/9999").exists(), false);
             eq(new String(Files.readAllBytes(Paths.get("/proc/mounts"))).contains(" /storage/emulated "), true); eq(new String(Files.readAllBytes(Paths.get("/proc/self/mountinfo"))).contains(" /data "), true);
             // what is a link says so; the program is one too, and Dart copies garbage when it is not
+            eq(Class.forName("android.os.SELinux").getMethod("getContext").invoke(null).toString().startsWith("u:r:untrusted_app:s0:c"), true);
             eq((Os.lstat("/proc/self/exe").st_mode & OsConstants.S_IFMT) == OsConstants.S_IFLNK, true); eq(Os.readlink("/proc/self/exe"), "/system/bin/app_process64"); eq(Files.isSymbolicLink(java.nio.file.Paths.get("/proc/self/exe")), true); eq(new File("/proc/self/exe").exists(), true);
             eq(Os.sysconf(OsConstants._SC_PAGESIZE), 4096L); eq(Os.sysconf(OsConstants._SC_CLK_TCK), 100L); eq(Os.sysconf(OsConstants._SC_NPROCESSORS_CONF), (long) Runtime.getRuntime().availableProcessors());
         });

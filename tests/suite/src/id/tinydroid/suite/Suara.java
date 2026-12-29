@@ -57,6 +57,13 @@ class Suara {
                 byte[] x = new byte[b.size]; c.getOutputBuffer(i).get(x); o.write(x); c.releaseOutputBuffer(i, false); if ((b.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
             }
             eq(f.getInteger(MediaFormat.KEY_SAMPLE_RATE) + " " + f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), "44100 2"); eq(o.size(), (frames - 1) * 1152 * 4); eq(tones(o.toByteArray(), 2, 44100), "440 880"); c.release();
+            // whoever jumps before he has taken what came out hears of the format all the same, and before the first sound
+            MediaCodec e = MediaCodec.createDecoderByType("audio/mpeg"); e.configure(MediaFormat.createAudioFormat("audio/mpeg", 44100, 2), null, null, 0); e.start();
+            for (int k = 0; k < 2; k++) {
+                for (int j = 0, p = 0; j < 4; j++) { int i = e.dequeueInputBuffer(1000000), n = 208 + (d[p + 2] >> 1 & 1); e.getInputBuffer(i).put(d, p, n); e.queueInputBuffer(i, 0, n, j * 26122L, 0); p += n; }
+                Thread.sleep(100); if (k == 0) e.flush();
+            }
+            eq(e.dequeueOutputBuffer(b, 1000000), MediaCodec.INFO_OUTPUT_FORMAT_CHANGED); eq(e.getOutputFormat().getInteger(MediaFormat.KEY_SAMPLE_RATE), 44100); eq(e.dequeueOutputBuffer(b, 1000000) >= 0, true); e.release();
             Set<String> l = new TreeSet<>(); for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) l.addAll(Arrays.asList(i.getSupportedTypes())); for (String t : new String[] { "audio/mp4a-latm", "audio/mpeg", "audio/raw", "audio/vorbis", "audio/flac", "audio/opus", "video/avc" }) eq(l.contains(t), true);
             eq(new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, 2)) != null, true);
         });

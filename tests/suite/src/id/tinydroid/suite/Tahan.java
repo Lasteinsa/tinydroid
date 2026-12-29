@@ -209,6 +209,20 @@ final class Tahan {
             // and then nobody is there any more. (A number that this computer gives to nobody: what somebody else has there, the app would reach)
             int free = 20000 + new Random().nextInt(9000); new java.net.ServerSocket(free).close(); try { new java.net.Socket("127.0.0.1", free); eq(1, 2); } catch (java.net.ConnectException e) { }
             try (java.net.ServerSocket k = new java.net.ServerSocket(0)) { k.setSoTimeout(50); try { k.accept(); eq(1, 2); } catch (java.net.SocketTimeoutException e) { } }
+            // the device has two addresses for itself, and there may be a server at the same port of both, as Tor has it: each hears who has asked for its own
+            java.net.InetAddress old = java.net.InetAddress.getByName("127.0.0.1"), six = java.net.InetAddress.getByName("::1");
+            try (java.net.ServerSocket k = new java.net.ServerSocket(0, 5, old); java.net.ServerSocket l = new java.net.ServerSocket(k.getLocalPort(), 5, six)) {
+                for (java.net.ServerSocket x : new java.net.ServerSocket[] { l, k }) { java.net.InetAddress at = x == k ? old : six; try (java.net.Socket c = new java.net.Socket(at, k.getLocalPort()); java.net.Socket h = x.accept()) { eq(h.getLocalAddress(), at); eq(h.getInetAddress(), at); eq(h.getPort(), c.getLocalPort()); } }
+                try { new java.net.ServerSocket(k.getLocalPort()); eq(1, 2); } catch (java.net.BindException e) { }
+            }
+            try (java.net.DatagramSocket k = new java.net.DatagramSocket(0, old); java.net.DatagramSocket l = new java.net.DatagramSocket(k.getLocalPort(), six); java.net.DatagramSocket c = new java.net.DatagramSocket()) {
+                for (java.net.DatagramSocket x : new java.net.DatagramSocket[] { l, k, c }) x.setSoTimeout(3000);
+                for (java.net.DatagramSocket x : new java.net.DatagramSocket[] { l, k }) {
+                    java.net.InetAddress at = x == k ? old : six; java.net.DatagramPacket g = new java.net.DatagramPacket(new byte[4], 4), h = new java.net.DatagramPacket(new byte[4], 4);
+                    c.send(new java.net.DatagramPacket(new byte[] { 7 }, 1, at, k.getLocalPort())); x.receive(g); eq(g.getLength(), 1); eq(g.getAddress(), at);
+                    x.send(new java.net.DatagramPacket(new byte[] { 8, 9 }, 2, g.getSocketAddress())); c.receive(h); eq(h.getLength(), 2); eq(h.getAddress(), at); eq(h.getPort(), k.getLocalPort());
+                }
+            }
             // the other side hears that a socket is closed, but not while there is a copy of it
             try (java.net.ServerSocket k = new java.net.ServerSocket(0); java.net.Socket c = new java.net.Socket("127.0.0.1", k.getLocalPort())) { java.net.Socket h = k.accept(); ParcelFileDescriptor d = ParcelFileDescriptor.fromSocket(h); h.close(); c.setSoTimeout(50); try { c.getInputStream().read(); eq(1, 2); } catch (java.net.SocketTimeoutException e) { } d.close(); eq(c.getInputStream().read(), -1); }
             // the same with a selector

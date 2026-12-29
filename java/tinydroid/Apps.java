@@ -54,7 +54,7 @@ public final class Apps {
     /** APK files and folders of those that belong together, whether anything is known about them or not. */
     static List<File> files() {
         ArrayList<File> l = new ArrayList<>();
-        for (String d : new String[] { "/system/app", "/data/app" }) { File[] f = new File(d).listFiles(); if (f != null) for (File x : f) if (x.getName().endsWith(".apk") || !x.getName().startsWith(".") && new File(x, "base.apk").exists()) l.add(x); }
+        for (String d : new String[] { "/system/app", "/data/app" }) { File[] f = new File(d).listFiles(); if (f != null) for (File x : f) if (x.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk") || !x.getName().startsWith(".") && new File(x, "base.apk").exists()) l.add(x); }
         return l;
     }
     /** Is this file there for this run only? */
