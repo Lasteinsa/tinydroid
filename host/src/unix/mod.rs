@@ -130,3 +130,115 @@ pub fn game(_on: bool) {}
 pub fn crowd() { sock::crowd(); }
 /// Keep a socket open over `again`.
 pub fn inherit(s: sock::Sock) { unsafe { libc::fcntl(s, libc::F_SETFD, 0); } }
+
+/// Resolve default `(home, data_dir)` on Unix across portable/repo builds, FHS prefix installs, and XDG user dirs.
+pub fn default_paths(exe: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let td_data = std::env::var("TINYDROID_DATA").ok();
+    let xdg_data = std::env::var("XDG_DATA_HOME").ok();
+    let home_env = std::env::var("HOME").ok();
+    resolve_paths(exe, &cwd, td_data.as_deref(), xdg_data.as_deref(), home_env.as_deref())
+}
+
+fn resolve_paths(
+    exe: &std::path::Path,
+    cwd: &std::path::Path,
+    td_data: Option<&str>,
+    xdg_data: Option<&str>,
+    home_env: Option<&str>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::path::PathBuf;
+    let xdg_share = xdg_data
+        .filter(|x| x.starts_with('/'))
+        .map(PathBuf::from)
+        .or_else(|| home_env.filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".local/share")));
+    let mut candidates = vec![
+        (exe.to_path_buf(), false),
+        (exe.join("../.."), false),
+        (exe.join("../share/tinydroid"), true),
+        (cwd.to_path_buf(), false),
+    ];
+    if let Some(s) = &xdg_share {
+        candidates.push((s.join("tinydroid"), true));
+    }
+    candidates.push((PathBuf::from("/usr/local/share/tinydroid"), true));
+    candidates.push((PathBuf::from("/usr/share/tinydroid"), true));
+
+    let (home, installed) = candidates
+        .into_iter()
+        .find(|(d, _)| d.join("image/system").is_dir())
+        .map(|(d, inst)| (std::fs::canonicalize(&d).unwrap_or(d), inst))
+        .unwrap_or_else(|| (exe.to_path_buf(), false));
+
+    let data = if let Some(d) = td_data.filter(|s| !s.is_empty()) {
+        PathBuf::from(d)
+    } else if installed {
+        xdg_share.map_or_else(|| home.join("storage"), |s| s.join("tinydroid/storage"))
+    } else {
+        home.join("storage")
+    };
+    (home, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_paths;
+    use std::path::{Path, PathBuf};
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("td-paths-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        fn mkdir(&self, rel: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    fn canon(p: PathBuf) -> PathBuf { std::fs::canonicalize(&p).unwrap_or(p) }
+
+    #[test]
+    fn default_paths_portable_repo_prefix_and_overrides() {
+        let t = TempDir::new("resolve");
+        let port = t.mkdir("portable");
+        t.mkdir("portable/image/system");
+        assert_eq!(
+            resolve_paths(&port, Path::new("/tmp"), None, Some("/tmp/xdg"), Some("/home/u")),
+            (canon(port.clone()), canon(port.clone()).join("storage"))
+        );
+
+        let repo = t.mkdir("repo");
+        let bin = t.mkdir("repo/target/release");
+        t.mkdir("repo/image/system");
+        assert_eq!(
+            resolve_paths(&bin, Path::new("/tmp"), None, Some("/tmp/xdg"), Some("/home/u")),
+            (canon(repo.clone()), canon(repo.clone()).join("storage"))
+        );
+
+        let pbin = t.mkdir("prefix/bin");
+        let pshare = t.mkdir("prefix/share/tinydroid");
+        t.mkdir("prefix/share/tinydroid/image/system");
+        // Prefix share must win over cwd repo image so installed runs never mutate repo storage.
+        assert_eq!(
+            resolve_paths(&pbin, &repo, None, Some("/tmp/xdg"), Some("/home/u")),
+            (canon(pshare.clone()), PathBuf::from("/tmp/xdg/tinydroid/storage"))
+        );
+        // Relative XDG_DATA_HOME falls back to $HOME/.local/share.
+        assert_eq!(
+            resolve_paths(&pbin, Path::new("/tmp"), None, Some("relative/xdg"), Some("/home/u")),
+            (canon(pshare.clone()), PathBuf::from("/home/u/.local/share/tinydroid/storage"))
+        );
+        // TINYDROID_DATA always overrides default data dir.
+        assert_eq!(
+            resolve_paths(&pbin, Path::new("/tmp"), Some("/custom/data"), Some("/tmp/xdg"), Some("/home/u")),
+            (canon(pshare), PathBuf::from("/custom/data"))
+        );
+    }
+}

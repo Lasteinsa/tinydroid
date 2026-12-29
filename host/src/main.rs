@@ -298,11 +298,18 @@ fn main() {
             s => { o.apk = s.into(); i -= 1; }
         }
     }
-    // the system image lies next to the program, or at the top of the source tree
+    // the system image lies next to the program, at the top of the source tree, or in FHS/XDG share dirs
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default();
-    let home = [exe.clone(), exe.join("../.."), ".".into()].into_iter().find(|d| d.join("image/system").exists()).unwrap_or(exe);
+    #[cfg(unix)]
+    let (home, default_data) = os::default_paths(&exe);
+    #[cfg(not(unix))]
+    let (home, default_data) = {
+        let h = [exe.clone(), exe.join("../.."), ".".into()].into_iter().find(|d| d.join("image/system").exists()).unwrap_or(exe);
+        let d = h.join("storage");
+        (h, d)
+    };
     let at = |p: &str| home.join(p).to_string_lossy().into_owned();
-    if o.data.is_empty() { o.data = at("storage"); }
+    if o.data.is_empty() { o.data = default_data.to_string_lossy().into_owned(); }
     #[cfg(windows)]
     {
         tinydroid_core::lang::speak(&language(&o));
